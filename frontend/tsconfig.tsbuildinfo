@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/aiworkspace.tsx","./src/components/filepreview.tsx","./src/components/speechcontrols.tsx","./src/lib/api.ts","./src/lib/documenttext.ts","./vite.config.ts"],"version":"5.9.3"}

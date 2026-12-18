@@ -1,0 +1,414 @@
+import { createClient, type Session } from "@supabase/supabase-js";
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const apiBase = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
+const bucket = import.meta.env.VITE_STORAGE_BUCKET ?? "nimbryxa-files";
+
+export const supabase =
+  supabaseUrl && supabaseKey
+    ? createClient(supabaseUrl, supabaseKey, {
+        auth: {
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          persistSession: true,
+        },
+      })
+    : null;
+
+export const hasSupabaseConfig = Boolean(supabase);
+
+export interface FileRecord {
+  id: string;
+  name: string;
+  storage_path: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  folder_id: string | null;
+  category: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  indexed_at: string | null;
+  summary_short: string | null;
+  summary_detailed: string | null;
+  summary_language: string | null;
+}
+
+export interface FolderRecord {
+  id: string;
+  name: string;
+  color: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FilePage {
+  items: FileRecord[];
+  nextCursor: string | null;
+}
+
+export interface StorageUsage {
+  file_count: number;
+  storage_bytes: number;
+}
+
+export interface ShareRecord {
+  id: string;
+  file_id: string;
+  expires_at: string;
+  revoked_at: string | null;
+  created_at: string;
+  files: { name: string } | null;
+}
+
+export interface ActivityRecord {
+  id: number;
+  action: string;
+  file_id: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SearchResult {
+  file_id: string;
+  file_name: string;
+  content: string;
+  page_number: number | null;
+  similarity?: number;
+}
+
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "RequestError";
+  }
+}
+
+export async function requestJson<T>(
+  path: string,
+  token?: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(`${apiBase}${path}`, {
+    ...init,
+    headers,
+  });
+  if (response.status === 204) {
+    if (!response.ok) throw new RequestError("The request could not be completed.", response.status);
+    return undefined as T;
+  }
+
+  const payload = (await response.json().catch(() => null)) as
+    | { error?: string }
+    | T
+    | null;
+  if (!response.ok) {
+    const message =
+      payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+        ? payload.error
+        : `The request failed (${response.status}).`;
+    throw new RequestError(message, response.status);
+  }
+  if (payload === null) throw new RequestError("The server returned an empty response.", response.status);
+  return payload as T;
+}
+
+export function listFiles(
+  token: string,
+  options: {
+    cursor?: string;
+    folderId?: string;
+    search?: string;
+    trash?: boolean;
+    signal?: AbortSignal;
+    limit?: number;
+  } = {},
+): Promise<FilePage> {
+  const params = new URLSearchParams({ limit: String(options.limit ?? 50) });
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.folderId) params.set("folder_id", options.folderId);
+  if (options.search) params.set("search", options.search);
+  if (options.trash) params.set("trash", "true");
+  return requestJson(`/api/files?${params}`, token, { signal: options.signal });
+}
+
+export function listFolders(token: string): Promise<{ items: FolderRecord[] }> {
+  return requestJson("/api/folders", token);
+}
+
+export function listShares(token: string): Promise<{ items: ShareRecord[] }> {
+  return requestJson("/api/share", token);
+}
+
+export function getStorageUsage(token: string): Promise<StorageUsage> {
+  return requestJson("/api/storage-usage", token);
+}
+
+export function getHealth(): Promise<{
+  status: string;
+  aiAvailable: boolean;
+  redisRateLimit: boolean;
+}> {
+  return requestJson("/api/health");
+}
+
+export function createFolder(token: string, name: string): Promise<{ folder: FolderRecord }> {
+  return requestJson("/api/folders", token, {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function renameFile(token: string, id: string, name: string): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${id}`, token, {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function moveFile(
+  token: string,
+  id: string,
+  folderId: string | null,
+): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${id}`, token, {
+    method: "PATCH",
+    body: JSON.stringify({ folder_id: folderId }),
+  });
+}
+
+export function setFileCategory(
+  token: string,
+  id: string,
+  category: string,
+): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${id}`, token, {
+    method: "PATCH",
+    body: JSON.stringify({ category }),
+  });
+}
+
+export function trashFile(token: string, id: string): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${id}`, token, { method: "DELETE" });
+}
+
+export function restoreFile(token: string, id: string): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${id}/restore`, token, { method: "POST" });
+}
+
+export function checkDuplicate(token: string, sha256: string): Promise<{ duplicate: { id: string; name: string } | null }> {
+  return requestJson("/api/files/duplicates", token, {
+    method: "POST",
+    body: JSON.stringify({ sha256 }),
+  });
+}
+
+export function createFileRecord(
+  token: string,
+  file: {
+    name: string;
+    storage_path: string;
+    mime_type: string;
+    size_bytes: number;
+    sha256: string;
+    folder_id: string | null;
+  },
+): Promise<{ file: FileRecord }> {
+  return requestJson("/api/files", token, {
+    method: "POST",
+    body: JSON.stringify(file),
+  });
+}
+
+export function indexFile(
+  token: string,
+  id: string,
+  pages: Array<{ text: string; page: number | null }>,
+): Promise<{ indexed: number }> {
+  return requestJson(`/api/files/${id}/index`, token, {
+    method: "POST",
+    body: JSON.stringify({ pages }),
+  });
+}
+
+export function searchFiles(
+  token: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<{ results: SearchResult[]; semantic: boolean }> {
+  return requestJson("/api/search", token, {
+    method: "POST",
+    body: JSON.stringify({ query, limit: 20 }),
+    signal,
+  });
+}
+
+export function summarizeFile(
+  token: string,
+  fileId: string,
+  mode: "short" | "detailed",
+  language: "en" | "ta",
+): Promise<{ summary: string; cached: boolean }> {
+  return requestJson("/api/summaries", token, {
+    method: "POST",
+    body: JSON.stringify({ file_id: fileId, mode, language }),
+  });
+}
+
+export function askFiles(
+  token: string,
+  question: string,
+  language: "en" | "ta",
+): Promise<{
+  answer: string;
+  sources: Array<{
+    index: number;
+    file_id: string;
+    file_name: string;
+    page_number: number | null;
+  }>;
+}> {
+  return requestJson("/api/chat", token, {
+    method: "POST",
+    body: JSON.stringify({ question, language }),
+  });
+}
+
+export function suggestCategory(token: string, fileId: string): Promise<{
+  category: string;
+  folder_suggestion: string | null;
+}> {
+  return requestJson(`/api/files/${fileId}/categorize`, token, { method: "POST" });
+}
+
+export function createShare(
+  token: string,
+  fileId: string,
+  expiresInDays = 7,
+): Promise<{ id: string; token: string; expires_at: string }> {
+  return requestJson("/api/share", token, {
+    method: "POST",
+    body: JSON.stringify({ file_id: fileId, expires_in: expiresInDays * 24 * 60 * 60 }),
+  });
+}
+
+export function revokeShare(token: string, shareId: string): Promise<{ revoked: boolean }> {
+  return requestJson(`/api/share/${shareId}`, token, { method: "DELETE" });
+}
+
+export function getPublicShare(token: string): Promise<{
+  name: string;
+  mime_type: string;
+  expires_at: string;
+  download_url: string;
+}> {
+  return requestJson(`/api/share/${encodeURIComponent(token)}`);
+}
+
+export function safeFileName(name: string): string {
+  const cleaned = name
+    .normalize("NFKD")
+    .replace(/[^\w.-]+/g, "_")
+    .replace(/^\.+/, "")
+    .slice(0, 120);
+  return cleaned || "file";
+}
+
+export async function uploadStorageObject(
+  session: Session,
+  file: File,
+  storagePath: string,
+  onProgress: (progress: number) => void,
+): Promise<void> {
+  if (!supabaseUrl || !supabaseKey) throw new Error("Supabase Storage is not configured.");
+  const encodedPath = storagePath.split("/").map(encodeURIComponent).join("/");
+  const url = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`;
+
+  await new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.setRequestHeader("apikey", supabaseKey);
+    xhr.setRequestHeader("Authorization", `Bearer ${session.access_token}`);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("x-upsert", "false");
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+    });
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(100);
+        resolve();
+        return;
+      }
+      const message = (() => {
+        try {
+          const result = JSON.parse(xhr.responseText) as { message?: string; error?: string };
+          return result.message ?? result.error;
+        } catch {
+          return undefined;
+        }
+      })();
+      reject(new Error(message ?? `Storage upload failed (${xhr.status}).`));
+    });
+    xhr.addEventListener("error", () => reject(new Error("Storage upload failed. Check your connection and retry.")));
+    xhr.addEventListener("abort", () => reject(new Error("Storage upload was cancelled.")));
+    xhr.send(file);
+  });
+}
+
+export async function signedFileUrl(file: FileRecord, download = false): Promise<string> {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const result = await supabase.storage
+    .from(bucket)
+    .createSignedUrl(file.storage_path, 300, download ? { download: file.name } : undefined);
+  if (result.error) throw new Error(result.error.message);
+  return result.data.signedUrl;
+}
+
+export function getConfiguredMaxUploadBytes(): number {
+  const megabytes = Number(import.meta.env.VITE_MAX_UPLOAD_MB ?? 25);
+  return Math.min(100, Math.max(1, Number.isFinite(megabytes) ? megabytes : 25)) * 1024 * 1024;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** index;
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: index === 0 ? 0 : 1 }).format(value)} ${units[index]}`;
+}
+
+export function fileTypeLabel(mimeType: string): string {
+  if (mimeType === "application/pdf") return "PDF";
+  if (mimeType === "text/plain") return "TEXT";
+  if (mimeType.startsWith("image/")) return "IMAGE";
+  if (mimeType.includes("wordprocessingml")) return "DOCX";
+  return "FILE";
+}
+
+export async function writeActivity(
+  session: Session,
+  action: string,
+  fileId: string | null,
+  details: Record<string, unknown> = {},
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from("activity_logs").insert({
+    user_id: session.user.id,
+    action,
+    file_id: fileId,
+    details,
+  });
+  if (error) throw new Error(error.message);
+}
