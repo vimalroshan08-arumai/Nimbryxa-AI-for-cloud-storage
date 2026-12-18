@@ -25,6 +25,7 @@ export default function AIWorkspace({ token, mode }: Props) {
   const [semantic, setSemantic] = useState(false);
   const [searchState, setSearchState] = useState<"idle" | "loading" | "error">("idle");
   const [searchError, setSearchError] = useState("");
+  const [searchRetry, setSearchRetry] = useState(0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
@@ -60,7 +61,7 @@ export default function AIWorkspace({ token, mode }: Props) {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [mode, query, token]);
+  }, [mode, query, searchRetry, token]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -133,7 +134,7 @@ export default function AIWorkspace({ token, mode }: Props) {
                     : "No matching indexed text found."}
           </p>
           {searchState === "error" && (
-            <button className="button button--secondary" type="button" onClick={() => setQuery((value) => `${value} `)}>
+            <button className="button button--secondary" type="button" onClick={() => setSearchRetry((value) => value + 1)}>
               Retry search
             </button>
           )}

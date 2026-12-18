@@ -56,6 +56,7 @@ import {
   listShares,
   moveFile,
   renameFile,
+  removeStorageObject,
   revokeShare,
   restoreFile,
   safeFileName,
@@ -378,7 +379,7 @@ function SetupScreen() {
   );
 }
 
-function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, userEmail, onSignOut }: {
+function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, trashCount, userEmail, onSignOut }: {
   page: PageId;
   setPage: (page: PageId) => void;
   open: boolean;
@@ -386,6 +387,7 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, user
   theme: "dark" | "light";
   toggleTheme: () => void;
   usage: StorageUsage | null;
+  trashCount: number | null;
   userEmail: string;
   onSignOut: () => void;
 }) {
@@ -470,7 +472,7 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, user
                 >
                   <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
                   <span>{label}</span>
-                  {id === "trash" && <span className="nav-link__hint">30d</span>}
+                  {id === "trash" && trashCount !== null && trashCount > 0 && <span className="nav-link__hint">{trashCount}</span>}
                 </button>
               ))}
             </div>
@@ -775,7 +777,6 @@ function AccountWorkspace({ session }: {
 
   const pageFiles = page === "dashboard" ? sortedFiles.slice(0, 6) : sortedFiles;
   const activeShares = shares.filter((share) => !share.revoked_at && Date.parse(share.expires_at) > Date.now());
-  const indexableCount = files.filter((file) => file.indexed_at).length;
   const breakdown = useMemo(() => {
     const groups = new Map<string, { bytes: number; count: number }>();
     for (const file of files) {
@@ -1015,7 +1016,7 @@ function AccountWorkspace({ session }: {
         notify("error", `${file.name} exceeds the configured upload limit.`);
         continue;
       }
-      if (!["application/pdf", "text/plain", "image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+      if (!["application/pdf", "text/plain", "image/jpeg", "image/png", "image/webp", "image/gif", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(file.type)) {
         updateUpload({ status: "error", message: "Unsupported file type." });
         notify("error", `${file.name} is not a supported PDF, text or image file.`);
         continue;
@@ -1031,30 +1032,39 @@ function AccountWorkspace({ session }: {
           continue;
         }
         const storagePath = `${session.user.id}/${crypto.randomUUID()}/${safeFileName(file.name)}`;
-        await uploadStorageObject(session, file, storagePath, (progress) => updateUpload({ progress, status: "uploading" }));
-        const created = await createFileRecord(token, {
-          name: file.name,
-          storage_path: storagePath,
-          mime_type: file.type || "application/octet-stream",
-          size_bytes: file.size,
-          sha256,
-          folder_id: folderFilter || null,
-        });
-        updateUpload({ progress: 100, status: "done", message: "Stored securely." });
-        await writeLog("upload", created.file.id, { name: file.name, size_bytes: file.size });
-        if (isIndexable(file)) {
-          try {
-            const { extractDocumentPages } = await import("./lib/documentText");
-            const pages = await extractDocumentPages(file);
-            if (pages.length) {
-              await indexFile(token, created.file.id, pages);
-              updateUpload({ message: "Stored and indexed for AI." });
-            } else {
-              updateUpload({ message: "Stored. No selectable text found; scanned PDFs need OCR." });
+        let objectStored = false;
+        try {
+          await uploadStorageObject(session, file, storagePath, (progress) => updateUpload({ progress, status: "uploading" }));
+          objectStored = true;
+          const created = await createFileRecord(token, {
+            name: file.name,
+            storage_path: storagePath,
+            mime_type: file.type || "application/octet-stream",
+            size_bytes: file.size,
+            sha256,
+            folder_id: folderFilter || null,
+          });
+          updateUpload({ progress: 100, status: "done", message: "Stored securely." });
+          await writeLog("upload", created.file.id, { name: file.name, size_bytes: file.size });
+          if (isIndexable(file)) {
+            try {
+              const { extractDocumentPages } = await import("./lib/documentText");
+              const pages = await extractDocumentPages(file);
+              if (pages.length) {
+                await indexFile(token, created.file.id, pages);
+                updateUpload({ message: "Stored and indexed for AI." });
+              } else {
+                updateUpload({ message: "Stored. No selectable text found; scanned PDFs need OCR." });
+              }
+            } catch (error) {
+              updateUpload({ message: `Stored. AI indexing failed: ${messageOf(error, "unavailable")}` });
             }
-          } catch (error) {
-            updateUpload({ message: `Stored. AI indexing failed: ${messageOf(error, "unavailable")}` });
           }
+        } catch (error) {
+          if (objectStored) {
+            await removeStorageObject(storagePath).catch(() => undefined);
+          }
+          throw error;
         }
       } catch (error) {
         updateUpload({ status: "error", message: messageOf(error, "Upload failed.") });
@@ -1112,6 +1122,7 @@ function AccountWorkspace({ session }: {
         theme={theme}
         toggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")}
         usage={usage}
+        trashCount={usage?.trash_count ?? null}
         userEmail={session.user.email ?? "Account"}
         onSignOut={() => void signOut()}
       />
@@ -1203,8 +1214,9 @@ function AccountWorkspace({ session }: {
                 <section className="metrics-strip" aria-label="Workspace overview">
                   <div><span className="metric-label">ACTIVE FILES</span><strong>{usage ? usage.file_count.toLocaleString() : "—"}</strong><small>In your workspace</small></div>
                   <div><span className="metric-label">STORAGE USED</span><strong>{usage ? formatBytes(usage.storage_bytes) : "—"}</strong><small>Across active files</small></div>
-                  <div><span className="metric-label">AI-INDEXED</span><strong>{files.length ? `${indexableCount}` : "—"}</strong><small>Files in this page</small></div>
+                  <div><span className="metric-label">AI-INDEXED</span><strong>{usage && usage.indexed_count !== undefined ? usage.indexed_count.toLocaleString() : "—"}</strong><small>Workspace files</small></div>
                   <div><span className="metric-label">ACTIVE LINKS</span><strong>{sharesLoaded ? activeShares.length : "—"}</strong><small>Read-only shares</small></div>
+                  <div><span className="metric-label">FOLDERS</span><strong>{usage && usage.folder_count !== undefined ? usage.folder_count.toLocaleString() : folders.length ? folders.length.toLocaleString() : "—"}</strong><small>Your workspace folders</small></div>
                 </section>
 
                 <section className="section-block">
@@ -1255,7 +1267,7 @@ function AccountWorkspace({ session }: {
                 </section>
 
                 <section className="rail-section">
-                  <div className="rail-title"><h2>File types</h2><span className="mono-label">{files.length} loaded</span></div>
+                  <div className="rail-title"><h2>File types</h2><span className="mono-label">{files.length} loaded page</span></div>
                   {breakdown.length ? (
                     <>
                       <div className="type-bar" aria-label="File type distribution">

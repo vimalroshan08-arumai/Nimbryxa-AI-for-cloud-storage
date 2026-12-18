@@ -773,7 +773,7 @@ h3 {
 
 .metrics-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 20px 0 32px;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);

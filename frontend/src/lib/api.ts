@@ -52,6 +52,9 @@ export interface FilePage {
 export interface StorageUsage {
   file_count: number;
   storage_bytes: number;
+  trash_count?: number;
+  folder_count?: number;
+  indexed_count?: number;
 }
 
 export interface ShareRecord {
@@ -157,6 +160,7 @@ export function getStorageUsage(token: string): Promise<StorageUsage> {
 
 export function getHealth(): Promise<{
   status: string;
+  aiConfigured: boolean;
   aiAvailable: boolean;
   redisRateLimit: boolean;
 }> {
@@ -365,6 +369,12 @@ export async function uploadStorageObject(
     xhr.addEventListener("abort", () => reject(new Error("Storage upload was cancelled.")));
     xhr.send(file);
   });
+}
+
+export async function removeStorageObject(storagePath: string): Promise<void> {
+  if (!supabase) throw new Error("Supabase Storage is not configured.");
+  const { error } = await supabase.storage.from(bucket).remove([storagePath]);
+  if (error) throw error;
 }
 
 export async function signedFileUrl(file: FileRecord, download = false): Promise<string> {
