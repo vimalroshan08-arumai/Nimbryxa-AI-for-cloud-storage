@@ -1,5 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <rect width="40" height="40" rx="12" fill="#17191d"/>
-  <path d="M9.3 24.9h20.9a4 4 0 0 0 .4-8 9.5 9.5 0 0 0-18.2-1.4 4.8 4.8 0 0 0-3.1 9.4Z" fill="none" stroke="#e5aa4a" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"/>
-  <path d="M14 28h12" fill="none" stroke="#e5aa4a" stroke-linecap="round" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Nimbryxa AI">
+  <title>Nimbryxa AI</title>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#111318" stroke="#343941" stroke-width="2"/>
+  <g transform="translate(12 12)">
+    <path d="M0 0H11V40H0ZM29 5.5H40V40H29ZM0 0H13L40 40H27Z" fill="#E5AA4A"/>
+    <circle cx="34.5" cy="5.5" r="5.5" fill="#F2BF63"/>
+  </g>
 </svg>

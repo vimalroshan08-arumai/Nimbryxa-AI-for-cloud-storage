@@ -6,12 +6,12 @@ Mode: Operate. Audience: individuals and small teams managing private documents.
 
 THESIS: A working cloud-storage control center where file operations stay primary and system state is immediately legible.
 
-OWN-WORLD: Near-black and charcoal surfaces, fine metallic borders, restrained inset depth, amber actions, green healthy states, red errors, condensed uppercase headings, monospaced data, and one subtle split-flap treatment. No railway copy, icons, or controls.
+OWN-WORLD: Deep navy surfaces, fine cool-toned borders, restrained tonal depth, violet primary actions, cyan focus and wayfinding, green healthy states, red errors, condensed headings, and monospaced data. Keep the existing split-flap headline subtle. No railway copy, icons, or controls.
 
 STORY: The signed-in user sees their real files, storage use, processing state, and sharing state, then uploads, searches, or opens a document. Missing services explain the limitation without blocking file management.
 
 FIRST VIEWPORT: Desktop keeps the standard navigation rail at left, a large split-flap headline and working file index in the center, and compact account/system status at right. Tablet collapses navigation and moves status below the work area. Mobile uses a drawer, single-column panels, and a readable file list.
 
-FORM: User-pinned direction; seed: none (pinned). “Create a premium, dark industrial control-center interface inspired by the reference image.” The written visual specification is authoritative because no reference image was present in the workspace or session files.
+FORM: Latest user direction supersedes the earlier amber palette: use navy, violet, and cyan consistently while preserving the dashboard's Operate-mode layout and working storage flows.
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance

@@ -1,11 +1,12 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SpeechControls from "./SpeechControls";
 
 describe("SpeechControls", () => {
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
-    delete (window as Window & { speechSynthesis?: SpeechSynthesis }).speechSynthesis;
+    vi.unstubAllGlobals();
   });
 
   it("explains when a Tamil voice is not installed", () => {
@@ -15,7 +16,8 @@ describe("SpeechControls", () => {
       removeEventListener: vi.fn(),
       cancel: vi.fn(),
     } as unknown as SpeechSynthesis;
-    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: speech });
+    vi.stubGlobal("speechSynthesis", speech);
+    vi.stubGlobal("SpeechSynthesisUtterance", vi.fn());
 
     render(<SpeechControls text="வணக்கம்" language="ta" />);
     fireEvent.click(screen.getByRole("button", { name: "Play speech" }));
@@ -24,6 +26,8 @@ describe("SpeechControls", () => {
   });
 
   it("reports missing browser speech support instead of failing silently", () => {
+    vi.stubGlobal("speechSynthesis", undefined);
+    vi.stubGlobal("SpeechSynthesisUtterance", undefined);
     render(<SpeechControls text="Hello" language="en" />);
     fireEvent.click(screen.getByRole("button", { name: "Play speech" }));
 

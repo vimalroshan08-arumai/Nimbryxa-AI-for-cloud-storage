@@ -108,12 +108,12 @@ const navigation: Array<{ label: string; items: Array<{ id: PageId; label: strin
 ];
 
 const pageCopy: Record<PageId, { title: string; description: string }> = {
-  dashboard: { title: "Your files, in focus.", description: "A clear view of your private cloud workspace." },
+  dashboard: { title: "Your files", description: "Manage and find files in your private workspace." },
   files: { title: "All files", description: "Browse, organize and securely access your documents." },
   recent: { title: "Recent activity", description: "Files you have added or updated most recently." },
   shared: { title: "Shared links", description: "Manage read-only links and revoke access at any time." },
-  search: { title: "Find the right file.", description: "Search the meaning of your documents, not just their names." },
-  chat: { title: "Ask My Files", description: "Get grounded answers from your own indexed documents." },
+  search: { title: "AI Search", description: "Find documents by name or meaning." },
+  chat: { title: "Ask My Files", description: "Ask questions about your indexed documents." },
   trash: { title: "Recently deleted", description: "Restore files or permanently remove them from your workspace." },
   settings: { title: "Workspace settings", description: "Manage your theme, account and service status." },
 };
@@ -175,7 +175,13 @@ function DialogFrame({ title, onClose, children, className = "" }: {
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    panelRef.current?.focus();
+    const panel = panelRef.current;
+    const initialFocus = panel?.querySelector<HTMLElement>(
+      '[autofocus], .dialog-content input, .dialog-content select, .dialog-content button',
+    ) ?? panel?.querySelector<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    (initialFocus ?? panel)?.focus();
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -290,8 +296,7 @@ function AuthScreen({ recovery, onRecoveryComplete }: { recovery: boolean; onRec
     <main className="auth-page">
       <section className="auth-story">
         <a className="brand brand--auth" href="/" aria-label="Nimbryxa AI home">
-          <span className="brand-mark"><Cloud size={24} aria-hidden="true" /></span>
-          <span className="brand-wordmark"><strong>NIMBRYXA</strong><small>INTELLIGENT STORAGE</small></span>
+          <img className="brand-logo" src="/brand/logo-horizontal-dark.svg" alt="Nimbryxa AI" />
         </a>
         <div className="auth-story__copy">
           <h1>Your documents.<br /><span>Your intelligence.</span></h1>
@@ -304,7 +309,6 @@ function AuthScreen({ recovery, onRecoveryComplete }: { recovery: boolean; onRec
       </section>
       <section className="auth-form-wrap">
         <div className="auth-form">
-          <span className="eyebrow">{recovery ? "ACCOUNT RECOVERY" : "PRIVATE WORKSPACE"}</span>
           <h2>{mode === "register" ? "Create your account" : mode === "reset" ? "Reset your password" : "Welcome back"}</h2>
           <p>{mode === "register" ? "Start with a secure personal workspace." : mode === "reset" ? "Choose a new password for your account." : "Sign in to continue to your files."}</p>
           <form onSubmit={(event) => void submit(event)}>
@@ -359,8 +363,7 @@ function SetupScreen() {
     <main className="setup-page">
       <div className="setup-card">
         <div className="brand">
-          <span className="brand-mark"><Cloud size={24} aria-hidden="true" /></span>
-          <span className="brand-wordmark"><strong>NIMBRYXA</strong><small>INTELLIGENT STORAGE</small></span>
+          <><img className="brand-logo brand-logo--dark" src="/brand/logo-horizontal-dark.svg" alt="Nimbryxa AI" /><img className="brand-logo brand-logo--light" src="/brand/logo-horizontal-light.svg" alt="Nimbryxa AI" /></>
         </div>
         <h1>Connect your private workspace.</h1>
         <p>Authentication and private file storage need Supabase project settings before the dashboard can open.</p>
@@ -387,14 +390,67 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, user
   onSignOut: () => void;
 }) {
   const initials = userEmail.slice(0, 1).toUpperCase() || "U";
+  const sidebarRef = useRef<HTMLElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const sidebar = sidebarRef.current;
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const focusable = () => sidebar?.querySelectorAll<HTMLElement>(focusableSelector) ?? [];
+    (focusable()[0] ?? sidebar)?.focus();
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== "Tab" || !sidebar) return;
+      const items = focusable();
+      if (!items.length) {
+        event.preventDefault();
+        sidebar.focus();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === items[0]) {
+        event.preventDefault();
+        items[items.length - 1].focus();
+      } else if (!event.shiftKey && document.activeElement === items[items.length - 1]) {
+        event.preventDefault();
+        items[0].focus();
+      }
+    }
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      restoreFocusRef.current?.focus();
+      restoreFocusRef.current = null;
+    };
+  }, [open]);
+
   return (
     <>
       {open && <button className="sidebar-backdrop" type="button" aria-label="Close navigation" onClick={onClose} />}
-      <aside className={`sidebar ${open ? "sidebar--open" : ""}`} aria-label="Main navigation">
+      <aside
+        id="primary-navigation"
+        ref={sidebarRef}
+        className={`sidebar ${open ? "sidebar--open" : ""}`}
+        role={open ? "dialog" : undefined}
+        aria-modal={open ? true : undefined}
+        aria-label="Main navigation"
+        tabIndex={open ? -1 : undefined}
+      >
         <div className="sidebar__top">
           <a className="brand" href="/" aria-label="Nimbryxa AI overview" onClick={(event) => { event.preventDefault(); setPage("dashboard"); onClose(); }}>
-            <span className="brand-mark"><Cloud size={22} aria-hidden="true" /></span>
-            <span className="brand-wordmark"><strong>NIMBRYXA</strong><small>INTELLIGENT STORAGE</small></span>
+            <img className="brand-logo" src="/brand/logo-horizontal-dark.svg" alt="Nimbryxa AI" />
           </a>
           <button className="icon-button sidebar__close" type="button" aria-label="Close navigation" onClick={onClose}>
             <PanelLeftClose size={18} aria-hidden="true" />
@@ -583,6 +639,12 @@ function AccountWorkspace({ session }: {
 
   const token = session.access_token;
   const isTrash = page === "trash";
+
+  async function signOut() {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) notify("error", `Sign out failed: ${error.message}`);
+  }
 
   const notify = useCallback((tone: Toast["tone"], message: string) => {
     const id = Date.now() + Math.random();
@@ -1041,6 +1103,7 @@ function AccountWorkspace({ session }: {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to content</a>
       <Sidebar
         page={page}
         setPage={setPage}
@@ -1050,11 +1113,11 @@ function AccountWorkspace({ session }: {
         toggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")}
         usage={usage}
         userEmail={session.user.email ?? "Account"}
-        onSignOut={() => void supabase?.auth.signOut()}
+        onSignOut={() => void signOut()}
       />
       <div className="workspace">
         <header className="topbar">
-          <button className="icon-button topbar__menu" type="button" onClick={() => setMobileNavOpen(true)} aria-label="Open navigation">
+          <button className="icon-button topbar__menu" type="button" onClick={() => setMobileNavOpen(true)} aria-label="Open navigation" aria-controls="primary-navigation" aria-expanded={mobileNavOpen}>
             <Menu size={19} aria-hidden="true" />
           </button>
           <form
@@ -1098,7 +1161,7 @@ function AccountWorkspace({ session }: {
           </div>
         </header>
 
-        <main className="main-content" id="main-content">
+        <main className="main-content" id="main-content" tabIndex={-1}>
           <div className="page-heading">
             <div>
               <h1>{titleCopy.title}</h1>
@@ -1125,10 +1188,9 @@ function AccountWorkspace({ session }: {
               <div className="dashboard-primary">
                 <section className="welcome-panel">
                   <div className="welcome-panel__copy">
-                    <p className="eyebrow">PERSONAL FILE SYSTEM</p>
-                    <h2>One place for everything<br />you want to remember.</h2>
-                    <p>Search your documents by meaning. Summarize them. Ask questions in English or Tamil.</p>
-                    <button className="button button--amber" type="button" onClick={() => setPage("search")}>
+                    <h2><span className="split-flap-line">Search, summarize,</span><span className="split-flap-line">and ask about your files.</span></h2>
+                    <p>Find documents by meaning, create summaries, and ask questions in English or Tamil.</p>
+                    <button className="button button--primary" type="button" onClick={() => setPage("search")}>
                       <Sparkles size={16} aria-hidden="true" /> Search with AI <ChevronRight size={15} aria-hidden="true" />
                     </button>
                   </div>
@@ -1314,7 +1376,7 @@ function AccountWorkspace({ session }: {
               </section>
               <section className="section-block settings-section">
                 <div className="section-heading"><div><h2>Account</h2><p>Signed in securely with Supabase Auth.</p></div></div>
-                <div className="settings-line"><div><strong>{session.user.email}</strong><small>User ID · <code>{session.user.id}</code></small></div><button className="button button--secondary" type="button" onClick={() => void supabase?.auth.signOut()}><LogOut size={15} /> Sign out</button></div>
+                <div className="settings-line"><div><strong>{session.user.email}</strong><small>User ID · <code>{session.user.id}</code></small></div><button className="button button--secondary" type="button" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div>
               </section>
             </div>
           )}
@@ -1411,7 +1473,7 @@ function AccountWorkspace({ session }: {
             {categorySuggestion && (
               <div className="suggestion-row">
                 <span>Suggested: <strong>{categorySuggestion.category}</strong>{categorySuggestion.folder && <> · folder <strong>{categorySuggestion.folder}</strong></>}</span>
-                <button className="button button--secondary" type="button" onClick={() => void acceptCategory()}><Check size={14} /> Apply</button>
+                <button className="button button--secondary" type="button" onClick={() => void acceptCategory()}><Check size={14} /> Apply category</button>
               </div>
             )}
             <section className="summary-section">
@@ -1448,7 +1510,7 @@ function SharedDownload({ token }: { token: string }) {
 
   return (
     <main className="shared-download">
-      <div className="shared-download__brand"><span className="brand-mark"><Cloud size={20} /></span><strong>NIMBRYXA</strong></div>
+      <div className="shared-download__brand"><><img className="brand-logo brand-logo--dark" src="/brand/logo-horizontal-dark.svg" alt="Nimbryxa AI" /><img className="brand-logo brand-logo--light" src="/brand/logo-horizontal-light.svg" alt="Nimbryxa AI" /></></div>
       <section className="shared-download__card">
         <span className={`shared-download__icon ${share ? "" : "shared-download__icon--error"}`}>{share ? <FileText size={26} /> : error ? <AlertCircle size={26} /> : <LoaderCircle className="spin" size={24} />}</span>
         <h1>{share ? "A file was shared with you." : error ? "This link is unavailable." : "Checking secure link…"}</h1>

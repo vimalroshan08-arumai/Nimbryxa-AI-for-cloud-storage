@@ -46,7 +46,6 @@ export default function FilePreview({ file, onClose }: Props) {
     <div className="preview-shell">
       <header className="preview-shell__header">
         <div>
-          <span className="eyebrow">FILE PREVIEW</span>
           <h2>{file.name}</h2>
         </div>
         <div className="preview-shell__actions">

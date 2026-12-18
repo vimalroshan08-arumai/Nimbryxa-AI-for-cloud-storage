@@ -15,6 +15,7 @@ export interface Bindings {
   AI_CHAT_MODEL?: string;
   AI_EMBED_MODEL?: string;
   AI_VECTOR_DIMENSIONS?: string;
+  MAX_UPLOAD_MB?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
   RATE_LIMIT_MAX?: string;
@@ -32,6 +33,7 @@ type AppEnv = {
   Variables: {
     user: AuthUser;
     accessToken: string;
+    requestId: string;
   };
 };
 
@@ -68,6 +70,15 @@ const uuidSchema = z.string().uuid();
 const fileFields = "id,name,storage_path,mime_type,size_bytes,sha256,folder_id,category,created_at,updated_at,deleted_at,indexed_at,summary_short,summary_detailed,summary_language";
 const folderFields = "id,name,color,created_at,updated_at";
 const MAX_INDEX_CHARS = 120_000;
+const ALLOWED_FILE_TYPES = new Set([
+  "application/pdf",
+  "text/plain",
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+]);
 
 class ApiError extends Error {
   constructor(
@@ -78,12 +89,34 @@ class ApiError extends Error {
   }
 }
 
+app.use("/*", async (c, next) => {
+  const requestId = crypto.randomUUID();
+  c.set("requestId", requestId);
+  c.header("X-Request-ID", requestId);
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  c.header(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' http://127.0.0.1:8787 http://localhost:8787 https://*.supabase.co; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
+  );
+  c.header("Strict-Transport-Security", "max-age=31536000");
+});
+
 function jsonError(c: Context<AppEnv>, status: number, message: string) {
   return c.json({ error: message }, status as 400);
 }
 
 function supabaseConfigured(env: Bindings): boolean {
   return Boolean(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
+}
+
+function requiredParam(c: Context<AppEnv>, name: string): string {
+  const value = c.req.param(name);
+  if (!value) throw new ApiError(400, `The ${name} parameter is required.`);
+  return value;
 }
 
 function supabaseRoot(env: Bindings): string {
@@ -349,13 +382,27 @@ function urlEncodedPath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-app.get("/api/health", (c) =>
-  c.json({
+app.get("/api/health", async (c) => {
+  let aiAvailable = false;
+  if (c.env.AI_BASE_URL) {
+    try {
+      const ai = aiBase(c.env);
+      const response = await fetch(new URL("/api/tags", ai), {
+        headers: c.env.AI_API_KEY ? { Authorization: `Bearer ${c.env.AI_API_KEY}` } : undefined,
+        signal: AbortSignal.timeout(3_000),
+      });
+      aiAvailable = response.ok;
+    } catch {
+      aiAvailable = false;
+    }
+  }
+  return c.json({
     status: "ok",
-    aiAvailable: Boolean(c.env.AI_BASE_URL),
+    aiConfigured: Boolean(c.env.AI_BASE_URL),
+    aiAvailable,
     redisRateLimit: Boolean(c.env.UPSTASH_REDIS_REST_URL && c.env.UPSTASH_REDIS_REST_TOKEN),
-  }),
-);
+  });
+});
 
 app.get("/api/files", authMiddleware, async (c) => {
   const query = c.req.query();
@@ -416,7 +463,9 @@ app.post("/api/files", authMiddleware, async (c) => {
   const parsed = createFileSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return jsonError(c, 400, "File details are invalid.");
   const input = parsed.data;
-  const maxBytes = Number(c.env.AI_VECTOR_DIMENSIONS ? 100 : 100) * 1024 * 1024;
+  if (!ALLOWED_FILE_TYPES.has(input.mime_type)) return jsonError(c, 415, "This file type is not supported.");
+  const configuredMaxMb = Number(c.env.MAX_UPLOAD_MB ?? 25);
+  const maxBytes = Math.min(100, Math.max(1, Number.isFinite(configuredMaxMb) ? configuredMaxMb : 25)) * 1024 * 1024;
   if (input.size_bytes > maxBytes) return jsonError(c, 413, "File exceeds the server-side size limit.");
   const uid = c.get("user").id;
   const pathPattern = new RegExp(`^${uid}/[0-9a-f-]{36}/[A-Za-z0-9._-]{1,120}$`, "i");
@@ -448,9 +497,10 @@ app.patch("/api/files/:id", authMiddleware, async (c) => {
   const parsed = updateFileSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success || Object.keys(parsed.data ?? {}).length === 0) return jsonError(c, 400, "File changes are invalid.");
   const input = parsed.data;
+  const id = requiredParam(c, "id");
   if ("folder_id" in input) await ensureFolder(c, input.folder_id);
-  await loadFile(c, c.req.param("id"));
-  const params = new URLSearchParams({ id: `eq.${c.req.param("id")}`, user_id: `eq.${c.get("user").id}`, select: fileFields });
+  await loadFile(c, id);
+  const params = new URLSearchParams({ id: `eq.${id}`, user_id: `eq.${c.get("user").id}`, select: fileFields });
   const result = await dbRequest<FileRecord[]>(c, `files?${params}`, {
     method: "PATCH",
     headers: { Prefer: "return=representation" },
@@ -460,7 +510,7 @@ app.patch("/api/files/:id", authMiddleware, async (c) => {
 });
 
 app.delete("/api/files/:id", authMiddleware, async (c) => {
-  const file = await loadFile(c, c.req.param("id"));
+  const file = await loadFile(c, requiredParam(c, "id"));
   if (file.deleted_at) return c.json({ file });
   const params = new URLSearchParams({ id: `eq.${file.id}`, user_id: `eq.${c.get("user").id}`, select: fileFields });
   const result = await dbRequest<FileRecord[]>(c, `files?${params}`, {
@@ -472,7 +522,7 @@ app.delete("/api/files/:id", authMiddleware, async (c) => {
 });
 
 app.post("/api/files/:id/restore", authMiddleware, async (c) => {
-  const file = await loadFile(c, c.req.param("id"));
+  const file = await loadFile(c, requiredParam(c, "id"));
   const params = new URLSearchParams({ id: `eq.${file.id}`, user_id: `eq.${c.get("user").id}`, select: fileFields });
   const result = await dbRequest<FileRecord[]>(c, `files?${params}`, {
     method: "PATCH",
@@ -522,8 +572,9 @@ app.patch("/api/folders/:id", authMiddleware, async (c) => {
 });
 
 app.delete("/api/folders/:id", authMiddleware, async (c) => {
+  const id = requiredParam(c, "id");
   const params = new URLSearchParams({
-    id: `eq.${c.req.param("id")}`,
+    id: `eq.${id}`,
     user_id: `eq.${c.get("user").id}`,
     select: "id",
   });
@@ -541,7 +592,7 @@ app.get("/api/storage-usage", authMiddleware, async (c) => {
 });
 
 app.post("/api/files/:id/index", authMiddleware, async (c) => {
-  const file = await loadFile(c, c.req.param("id"));
+  const file = await loadFile(c, requiredParam(c, "id"));
   const parsed = z.object({
     pages: z.array(z.object({
       text: z.string().max(MAX_INDEX_CHARS),
@@ -670,7 +721,7 @@ app.post("/api/chat", authMiddleware, async (c) => {
 });
 
 app.post("/api/files/:id/categorize", authMiddleware, async (c) => {
-  const file = await loadFile(c, c.req.param("id"));
+  const file = await loadFile(c, requiredParam(c, "id"));
   const params = new URLSearchParams({
     select: "content",
     file_id: `eq.${file.id}`,
@@ -801,8 +852,11 @@ app.get("/api/share/:token", async (c) => {
 });
 
 app.onError((error, c) => {
-  if (error instanceof ApiError) return jsonError(c, error.status, error.message);
-  console.error("Unhandled API error", error);
+  if (error instanceof ApiError) {
+    if (error.status >= 500) console.error(JSON.stringify({ level: "error", request_id: c.get("requestId"), status: error.status, message: error.message }));
+    return jsonError(c, error.status, error.message);
+  }
+  console.error(JSON.stringify({ level: "error", request_id: c.get("requestId"), message: "Unhandled API error" }));
   return jsonError(c, 500, "The request could not be completed.");
 });
 

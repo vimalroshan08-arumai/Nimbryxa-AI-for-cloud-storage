@@ -12,12 +12,13 @@
     "dev:frontend": "npm run dev --workspace frontend",
     "build": "npm run build --workspace frontend",
     "deploy": "npm run build && npm run deploy --workspace worker",
-    "test": "npm run test --workspace worker && npm run test --workspace frontend",
+    "test": "npm run test --workspace worker && npm run test --workspace frontend && node --test tools/espeak-server.test.mjs",
     "typecheck": "npm run typecheck --workspace worker && npm run typecheck --workspace frontend",
     "preview": "npm run preview --workspace frontend",
     "espeak": "node tools/espeak-server.mjs"
   },
   "devDependencies": {
-    "concurrently": "9.2.1"
+    "concurrently": "9.2.5",
+    "jsdom": "^27.3.0"
   }
 }

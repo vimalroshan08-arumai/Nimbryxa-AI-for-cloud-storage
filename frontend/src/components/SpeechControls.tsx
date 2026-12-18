@@ -22,7 +22,9 @@ export default function SpeechControls({ text, language }: Props) {
     [language, voices],
   );
   const selectedVoice = languageVoices.find((voice) => voice.voiceURI === voiceURI);
-  const hasSpeech = typeof window !== "undefined" && "speechSynthesis" in window;
+  const hasSpeech = typeof window !== "undefined" &&
+    typeof window.speechSynthesis !== "undefined" &&
+    typeof SpeechSynthesisUtterance !== "undefined";
   const localSpeechUrl = useMemo(() => {
     const configured = import.meta.env.VITE_ESPEAK_URL;
     if (!configured) return "";
