@@ -101,7 +101,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
           <h2>{mode === "search" ? "AI file search" : "Ask My Files"}</h2>
           <p>
             {mode === "search"
-              ? "Search indexed document text in English or Tamil."
+              ? "Search indexed files in English or Tamil."
               : "Answers use your indexed files and include source references."}
           </p>
         </div>
@@ -156,7 +156,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
             {query.trim().length >= 2 && !results.length && searchState === "idle" && (
               <div className="empty-state">
                 <Search size={22} aria-hidden="true" />
-                <p>No indexed passages matched. Upload or index a PDF or TXT file first.</p>
+                <p>No indexed passages matched. Upload or index a document, image, or supported video first.</p>
               </div>
             )}
           </div>
@@ -167,7 +167,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
             {!messages.length && (
               <div className="empty-state">
                 <Sparkles size={24} aria-hidden="true" />
-                <p>Ask a question about documents you have indexed.</p>
+                <p>Ask a question about files you have indexed.</p>
               </div>
             )}
             {messages.map((message, index) => (

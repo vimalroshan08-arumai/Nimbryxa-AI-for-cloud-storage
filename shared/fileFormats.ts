@@ -18,6 +18,10 @@ export const FILE_FORMATS = {
   avif: "image/avif",
   tif: "image/tiff",
   tiff: "image/tiff",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  m4v: "video/x-m4v",
 } as const;
 
 export const ALLOWED_FILE_TYPES = new Set<string>(Object.values(FILE_FORMATS));

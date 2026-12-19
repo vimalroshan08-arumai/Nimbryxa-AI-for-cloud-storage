@@ -34,7 +34,7 @@ const features: Array<{ title: string; description: string; icon: LucideIcon }> 
   },
   {
     title: "Find files by meaning",
-    description: "Search indexed text in English or Tamil, with keyword search as a fallback.",
+    description: "Search indexed documents, image descriptions, and sampled video scenes in English or Tamil.",
     icon: FileSearch,
   },
   {
@@ -44,7 +44,7 @@ const features: Array<{ title: string; description: string; icon: LucideIcon }> 
   },
   {
     title: "Summarize supported files",
-    description: "Create short or detailed summaries from selectable PDF and TXT text.",
+    description: "Create short or detailed summaries from indexed documents, images, and video scenes.",
     icon: FileText,
   },
   {
@@ -80,7 +80,7 @@ const steps = [
   },
   {
     title: "Search, summarize, and ask",
-    description: "Use indexed documents to find passages, create summaries, and ask questions.",
+    description: "Use indexed documents and media descriptions to find passages, create summaries, and ask questions.",
   },
 ];
 

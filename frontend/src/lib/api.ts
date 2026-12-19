@@ -304,6 +304,17 @@ export function indexFile(
   });
 }
 
+export function indexMediaFile(
+  token: string,
+  id: string,
+  frames: Array<{ dataUrl: string; seconds?: number }>,
+): Promise<{ indexed: number; cached: boolean; mode?: "keyword" }> {
+  return requestJson(`/api/files/${id}/index-media`, token, {
+    method: "POST",
+    body: JSON.stringify({ frames }),
+  });
+}
+
 export function searchFiles(
   token: string,
   query: string,
@@ -465,6 +476,7 @@ export function fileTypeLabel(mimeType: string): string {
     "application/vnd.ms-excel": "XLS", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX",
     "image/jpeg": "JPG", "image/png": "PNG", "image/gif": "GIF", "image/webp": "WEBP",
     "image/bmp": "BMP", "image/avif": "AVIF", "image/tiff": "TIFF",
+    "video/mp4": "MP4", "video/webm": "WEBM", "video/quicktime": "MOV", "video/x-m4v": "M4V",
   };
   return labels[mimeType] ?? "FILE";
 }

@@ -18,7 +18,7 @@ const helpArticles: HelpArticle[] = [
   {
     question: { en: "How do I upload files?", ta: "கோப்புகளை எப்படிப் பதிவேற்றுவது?" },
     answer: {
-      en: "In My files, choose New → Upload files. You can also drag files into the workspace. PDF and TXT documents can be indexed for AI; scanned PDFs need OCR before they can be indexed.",
+      en: "In My files, choose New → Upload files. You can also drag files into the workspace. Documents, images, and supported videos can be indexed. Scanned PDFs still need OCR before they can be indexed.",
       ta: "My files-ல் New → Upload files என்பதைத் தேர்ந்தெடுக்கவும். கோப்புகளை workspace-க்குள் இழுத்தும் பதிவேற்றலாம். PDF மற்றும் TXT ஆவணங்களை AI-க்காக index செய்யலாம்; scan செய்யப்பட்ட PDF-க்கு index செய்வதற்கு முன் OCR தேவை.",
     },
   },
@@ -39,15 +39,15 @@ const helpArticles: HelpArticle[] = [
   {
     question: { en: "How does Ask My Files work?", ta: "Ask My Files எப்படி வேலை செய்கிறது?" },
     answer: {
-      en: "Index selectable text from a PDF, TXT, or DOCX file, then ask a question in Ask My Files. Answers use matching indexed passages and show file names and page references when available. It does not answer from files that have not been indexed.",
-      ta: "PDF, TXT அல்லது DOCX கோப்பிலிருந்து தேர்ந்தெடுக்கக்கூடிய உரையை index செய்து, Ask My Files-ல் கேள்வி கேளுங்கள். பொருந்தும் indexed உரையைப் பயன்படுத்தி பதிலளிக்கும்; கிடைத்தால் கோப்புப் பெயர் மற்றும் பக்க எண்ணையும் காட்டும். Index செய்யாத கோப்பிலிருந்து பதில் கிடைக்காது.",
+      en: "Index a supported document, image, or video, then ask a question in Ask My Files. Images are indexed from AI descriptions and visible text; videos use a few sampled visual frames. Answers use matching indexed passages and show file names when available. Video audio is not transcribed.",
+      ta: "ஆதரிக்கப்படும் ஆவணம், படம் அல்லது வீடியோவை index செய்து Ask My Files-ல் கேள்வி கேளுங்கள். படங்களுக்கு AI விளக்கம் மற்றும் தெரியும் எழுத்துகள் index ஆகும்; வீடியோவில் தேர்ந்தெடுத்த சில காட்சிகள் மட்டும் பயன்படுத்தப்படும். வீடியோ ஒலி transcription செய்யப்படாது.",
     },
   },
   {
     question: { en: "Why is my file not processing?", ta: "என் கோப்பு ஏன் செயலாக்கப்படவில்லை?" },
     answer: {
-      en: "AI indexing currently uses selectable text from PDF and TXT files. Scanned PDFs contain images rather than selectable text and need OCR, which is not built into this workflow. Your file can remain stored even if AI processing is unavailable.",
-      ta: "AI indexing தற்போது PDF மற்றும் TXT கோப்புகளில் தேர்ந்தெடுக்கக்கூடிய உரையைப் பயன்படுத்துகிறது. Scan செய்யப்பட்ட PDF-களில் தேர்ந்தெடுக்கக்கூடிய உரைக்கு பதிலாகப் படங்கள் இருக்கும்; இந்த workflow-ல் இல்லாத OCR தேவைப்படும். AI செயலாக்கம் கிடைக்காவிட்டாலும் உங்கள் கோப்பு சேமிக்கப்பட்டிருக்கும்.",
+      en: "AI indexing supports selectable document text, image descriptions, and sampled video frames. Scanned PDFs and video soundtracks are not OCR/transcribed in this workflow. Your file remains stored if AI processing is unavailable.",
+      ta: "AI indexing-ல் ஆவண உரை, பட விளக்கம், வீடியோவின் தேர்ந்தெடுத்த காட்சிகள் சேரும். Scan செய்யப்பட்ட PDF-களும் வீடியோ ஒலியும் இந்த workflow-ல் OCR அல்லது transcription செய்யப்படாது. AI செயலாக்கம் கிடைக்காவிட்டாலும் கோப்பு சேமிக்கப்பட்டிருக்கும்.",
     },
   },
   {

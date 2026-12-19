@@ -57,6 +57,7 @@ import {
   getStorageUsage,
   hasSupabaseConfig,
   indexFile,
+  indexMediaFile,
   listFiles,
   listFolders,
   listShares,
@@ -177,7 +178,13 @@ function isIndexable(file: FileRecord | File) {
   const mimeType = "type" in file ? file.type : file.mime_type;
   return mimeType === "application/pdf" || isTextFormat(mimeType)
     || mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-    || mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    || mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    || mimeType.startsWith("image/") || mimeType.startsWith("video/");
+}
+
+function isMedia(file: FileRecord | File) {
+  const mimeType = "type" in file ? file.type : file.mime_type;
+  return mimeType.startsWith("image/") || mimeType.startsWith("video/");
 }
 
 function fileIcon(file: FileRecord) {
@@ -950,10 +957,18 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               const response = await fetch(url, { signal: controller.signal });
               if (!response.ok) throw new Error("Could not download the document.");
               const blob = await response.blob();
-              const { extractDocumentPages } = await import("./lib/documentText");
-              const pages = await extractDocumentPages(new File([blob], file.name, { type: file.mime_type }));
-              if (!pages.length || controller.signal.aborted) continue;
-              await indexFile(token, file.id, pages);
+              const localFile = new File([blob], file.name, { type: file.mime_type });
+              if (isMedia(localFile)) {
+                const { prepareMediaFrames } = await import("./lib/mediaIndex");
+                const frames = await prepareMediaFrames(localFile);
+                if (controller.signal.aborted) continue;
+                await indexMediaFile(token, file.id, frames);
+              } else {
+                const { extractDocumentPages } = await import("./lib/documentText");
+                const pages = await extractDocumentPages(localFile);
+                if (!pages.length || controller.signal.aborted) continue;
+                await indexFile(token, file.id, pages);
+              }
               indexed += 1;
               if (!controller.signal.aborted) {
                 setFiles((current) => current.map((item) => item.id === file.id
@@ -1298,15 +1313,21 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       if (!response.ok) throw new Error("The private file could not be downloaded for indexing.");
       const blob = await response.blob();
       const localFile = new File([blob], file.name, { type: file.mime_type });
-      const { extractDocumentPages } = await import("./lib/documentText");
-      const pages = await extractDocumentPages(localFile);
-      if (!pages.length) {
-        throw new Error(file.mime_type === "application/pdf"
-          ? "No selectable PDF text was found. Scanned PDFs need OCR before indexing."
-          : "This document contains no text to index.");
+      let result: { indexed: number; cached: boolean; mode?: "keyword" };
+      if (isMedia(file)) {
+        const { prepareMediaFrames } = await import("./lib/mediaIndex");
+        result = await indexMediaFile(token, file.id, await prepareMediaFrames(localFile));
+      } else {
+        const { extractDocumentPages } = await import("./lib/documentText");
+        const pages = await extractDocumentPages(localFile);
+        if (!pages.length) {
+          throw new Error(file.mime_type === "application/pdf"
+            ? "No selectable PDF text was found. Scanned PDFs need OCR before indexing."
+            : "This document contains no text to index.");
+        }
+        result = await indexFile(token, file.id, pages);
       }
-      const result = await indexFile(token, file.id, pages);
-      notify("success", result.cached ? "Document text is already indexed for this version." : result.mode === "keyword" ? "Document text indexed for keyword search." : "Document text indexed for AI search.");
+      notify("success", result.cached ? "This file is already indexed for this version." : result.mode === "keyword" ? "File content indexed for keyword search." : "File content indexed for AI search.");
       const refreshed = await refreshFiles();
       const updatedFile = refreshed.items.find((item) => item.id === file.id);
       if (updatedFile) setInspectedFile(updatedFile);
@@ -1368,10 +1389,16 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           await writeLog("upload", created.file.id, { name: file.name, size_bytes: file.size });
           if (isIndexable(uploadFile)) {
             try {
-              const { extractDocumentPages } = await import("./lib/documentText");
-              const pages = await extractDocumentPages(uploadFile);
-              if (pages.length) {
-                const result = await indexFile(token, created.file.id, pages);
+              let result: { indexed: number; cached: boolean; mode?: "keyword" } | undefined;
+              if (isMedia(uploadFile)) {
+                const { prepareMediaFrames } = await import("./lib/mediaIndex");
+                result = await indexMediaFile(token, created.file.id, await prepareMediaFrames(uploadFile));
+              } else {
+                const { extractDocumentPages } = await import("./lib/documentText");
+                const pages = await extractDocumentPages(uploadFile);
+                if (pages.length) result = await indexFile(token, created.file.id, pages);
+              }
+              if (result) {
                 updateUpload({ message: result.mode === "keyword" ? "Stored and indexed for keyword search." : "Stored and indexed for AI." });
               } else {
                 updateUpload({ message: "Stored. No selectable text found; scanned PDFs need OCR." });
@@ -1818,7 +1845,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               </button>
               {isIndexable(inspectedFile) && (
                 <button className="button button--secondary" type="button" onClick={() => void indexDocument(inspectedFile)} disabled={indexBusy}>
-                  {indexBusy ? <LoaderCircle className="spin" size={15} /> : <FileSearch size={15} />} {inspectedFile.indexed_at ? "Re-index text" : "Index for AI"}
+                  {indexBusy ? <LoaderCircle className="spin" size={15} /> : <FileSearch size={15} />} {inspectedFile.indexed_at ? "Refresh AI index" : "Index for AI"}
                 </button>
               )}
             </div>
@@ -1829,14 +1856,14 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               </div>
             )}
             <section className="summary-section">
-              <div className="summary-section__heading"><h3>Document summary</h3><label className="language-select"><span className="sr-only">Summary language</span><select value={summaryLanguage} onChange={(event) => setSummaryLanguage(event.target.value as "en" | "ta")}><option value="en">English</option><option value="ta">தமிழ்</option></select></label></div>
+              <div className="summary-section__heading"><h3>AI summary</h3><label className="language-select"><span className="sr-only">Summary language</span><select value={summaryLanguage} onChange={(event) => setSummaryLanguage(event.target.value as "en" | "ta")}><option value="en">English</option><option value="ta">தமிழ்</option></select></label></div>
               <div className="summary-actions">
                 <button className={`text-button ${summaryMode === "short" ? "is-active" : ""}`} type="button" onClick={() => void generateSummary("short")} disabled={summaryBusy}>Short</button>
                 <button className={`text-button ${summaryMode === "detailed" ? "is-active" : ""}`} type="button" onClick={() => void generateSummary("detailed")} disabled={summaryBusy}>Detailed</button>
                 {summaryBusy && <LoaderCircle className="spin" size={15} />}
               </div>
               {summaryError && <p className="inline-notice inline-notice--error" role="alert">{summaryError}</p>}
-              {summary ? <p className="summary-copy">{summary}</p> : !summaryBusy && <p className="muted-copy">Generate a summary from indexed document text.</p>}
+              {summary ? <p className="summary-copy">{summary}</p> : !summaryBusy && <p className="muted-copy">Generate a summary from indexed file content, including image descriptions and sampled video frames.</p>}
               {summary && (
                 <Suspense fallback={null}><SpeechControls text={summary} language={summaryLanguage} /></Suspense>
               )}

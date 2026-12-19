@@ -40,6 +40,7 @@ export default function FilePreview({ file, onClose }: Props) {
   }, [file]);
 
   const isImage = file.mime_type.startsWith("image/") && file.mime_type !== "image/tiff";
+  const isVideo = file.mime_type.startsWith("video/");
   const isPdf = file.mime_type === "application/pdf";
   const isText = isTextFormat(file.mime_type);
 
@@ -70,9 +71,10 @@ export default function FilePreview({ file, onClose }: Props) {
         {loading && <p className="empty-state"><LoaderCircle className="spin" size={20} aria-hidden="true" /> Preparing private preview…</p>}
         {!loading && error && <p className="inline-notice inline-notice--error" role="alert">{error}</p>}
         {!loading && !error && isImage && <img className="preview-image" src={url} alt={`Preview of ${file.name}`} />}
+        {!loading && !error && isVideo && <video className="preview-video" src={url} controls preload="metadata">Your browser cannot play this video format.</video>}
         {!loading && !error && isPdf && <iframe className="preview-pdf" title={`PDF preview of ${file.name}`} src={url} />}
         {!loading && !error && isText && <pre className="preview-text">{text}</pre>}
-        {!loading && !error && !isImage && !isPdf && !isText && (
+        {!loading && !error && !isImage && !isVideo && !isPdf && !isText && (
           <div className="empty-state">
             <p>This file type cannot be previewed in the browser.</p>
             {url && <a className="button button--primary" href={url} download={file.name}><Download size={16} /> Download file</a>}

@@ -13,6 +13,7 @@ export interface Bindings {
   AI?: Ai;
   AI_CHAT_MODEL?: string;
   AI_EMBED_MODEL?: string;
+  AI_VISION_MODEL?: string;
   MAX_UPLOAD_MB?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
@@ -80,7 +81,7 @@ const DEFAULT_EMBED_MODEL = "@cf/baai/bge-m3";
 const LEGACY_EMBEDDING_MODEL = "legacy:untracked";
 const LEGACY_EMBEDDING_VERSION = "00000000-0000-0000-0000-000000000000";
 const SUPPORT_KNOWLEDGE = `Nimbryxa AI product guidance:
-- Upload files from My files using New > Upload files, or drag files into the workspace. PDF and TXT documents can be indexed for AI. Scanned PDFs have no selectable text and need OCR, which is not part of this workflow.
+- Upload files from My files using New > Upload files, or drag files into the workspace. PDF, text, Word, and PowerPoint files can be indexed. Images can be captioned with visible text extracted, and supported videos can be indexed from sampled visual frames. Scanned PDFs are not OCR-indexed.
 - To share, open a file's actions menu in My files, choose Create share link, select an expiry, and create its read-only download link. Owners can revoke links from Shared links.
 - To reset a password, choose Forgot password? on the Sign In screen, enter the account email, and follow the Supabase reset email. Check spam if needed.
 - Ask My Files answers questions from indexed document passages and includes filenames and page references when available. It cannot answer from documents that have not been indexed.
@@ -312,7 +313,7 @@ function embeddingModel(env: Bindings): string {
 
 async function aiRun(
   env: Bindings,
-  operation: "chat" | "embeddings",
+  operation: "chat" | "embeddings" | "vision",
   model: string,
   inputs: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -690,7 +691,14 @@ app.post("/api/files/:id/index", authMiddleware, async (c) => {
     })).min(1).max(500),
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return jsonError(c, 400, "Extracted text is invalid or exceeds the supported size.");
-  const pages = parsed.data.pages;
+  return indexPages(c, file, parsed.data.pages);
+});
+
+async function indexPages(
+  c: Context<AppEnv>,
+  file: FileRecord,
+  pages: Array<{ text: string; page: number | null }>,
+) {
   const total = pages.reduce((sum, page) => sum + page.text.length, 0);
   if (total === 0 || total > MAX_INDEX_CHARS) return jsonError(c, 400, "No readable text was found, or the document exceeds the 120,000 character limit.");
   const chunks = splitPages(pages);
@@ -757,6 +765,42 @@ app.post("/api/files/:id/index", authMiddleware, async (c) => {
     console.error("Old embedding generation cleanup failed", c.get("requestId"));
   }
   return c.json({ indexed: chunks.length, cached: false, ...(activeModel === KEYWORD_MODEL ? { mode: "keyword" } : {}) });
+}
+
+app.post("/api/files/:id/index-media", authMiddleware, async (c) => {
+  const file = await loadFile(c, requiredParam(c, "id"));
+  if (file.deleted_at) return jsonError(c, 409, "Restore the file before indexing it.");
+  const parsed = z.object({
+    frames: z.array(z.object({
+      dataUrl: z.string().max(400_000),
+      seconds: z.number().min(0).max(86_400).optional(),
+    })).min(1).max(4),
+  }).safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return jsonError(c, 400, "Media preview frames are invalid or too large.");
+  if (!file.mime_type.startsWith("image/") && !file.mime_type.startsWith("video/")) {
+    return jsonError(c, 415, "AI media indexing supports image and video files only.");
+  }
+  if (!c.env.AI) return jsonError(c, 503, "Workers AI is unavailable; the file is still stored securely.");
+  const pages: Array<{ text: string; page: number | null }> = [];
+  const model = c.env.AI_VISION_MODEL?.trim() || "@cf/moondream/moondream3.1-9B-A2B";
+  for (const [index, frame] of parsed.data.frames.entries()) {
+    const match = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(frame.dataUrl);
+    if (!match || match[1].length > 360_000) return jsonError(c, 400, "Media must use a supported, compressed image frame.");
+    const result = await aiRun(c.env, "vision", model, {
+      task: "caption",
+      image: frame.dataUrl,
+      caption_length: "long",
+      max_tokens: 500,
+      temperature: 0.1,
+    });
+    const caption = [result.description, result.caption, result.response, result.text]
+      .find((value) => typeof value === "string" && value.trim()) as string | undefined;
+    if (!caption) throw new ApiError(502, "The vision model returned no image description.");
+    const timestamp = frame.seconds === undefined ? "" : ` [${new Date(frame.seconds * 1000).toISOString().slice(11, 19)}]`;
+    const label = file.mime_type.startsWith("video/") ? `Video frame ${index + 1}${timestamp}` : "Image description";
+    pages.push({ text: `${label}: ${caption.trim().slice(0, 2_500)}`, page: null });
+  }
+  return indexPages(c, file, pages);
 });
 
 app.post("/api/search", authMiddleware, async (c) => {
