@@ -62,7 +62,7 @@ export default function FloatingAssistant({
             <h2 id="floating-assistant-title" ref={titleRef} tabIndex={-1}>Ask My Files</h2>
           </div>
           <div className="floating-assistant__actions">
-            <button className="icon-button" type="button" aria-label="Minimize AI assistant" title="Move Ask My Files to the sidebar" onClick={() => onMinimize?.()}>
+            <button className="icon-button" type="button" aria-label="Minimize AI assistant" onClick={() => onMinimize?.()}>
               <Minus size={17} aria-hidden="true" />
             </button>
             <button
@@ -81,7 +81,7 @@ export default function FloatingAssistant({
           </Suspense>
         </div>
       </aside>
-      {!isOpen && !minimized && (
+      {!isOpen && (
         <button
           className="floating-assistant__launcher"
           type="button"
@@ -89,7 +89,6 @@ export default function FloatingAssistant({
           aria-controls="floating-assistant-panel"
           aria-label="Open Ask My Files assistant"
           aria-expanded={false}
-          title="Open Ask My Files — ask questions about your documents"
           onClick={() => changeOpen(true)}
         >
           <Sparkles size={23} strokeWidth={1.8} aria-hidden="true" />

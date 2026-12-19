@@ -171,7 +171,6 @@ export default function CustomerCareAssistant({
           className="customer-care__launcher"
           type="button"
           ref={launcherRef}
-          title="Open Nimbryxa Support — product help"
           aria-label="Open Nimbryxa Support"
           aria-controls="customer-care-panel"
           aria-expanded={false}

@@ -638,7 +638,8 @@ function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, f
       >
         <div className="sidebar__top">
           <a className="brand" href="/" aria-label="Nimbryxa AI overview" onClick={(event) => { event.preventDefault(); setPage("dashboard"); onClose(); }}>
-            <img className="brand-logo" src="/brand/logo-horizontal-dark.svg" alt="Nimbryxa AI" />
+            <img className="brand-logo brand-logo--dark" src="/brand/logo-wordmark-dark.svg" alt="Nimbryxa AI" />
+            <img className="brand-logo brand-logo--light" src="/brand/logo-wordmark-light.svg" alt="Nimbryxa AI" />
             <img className="brand-logo-icon brand-logo-icon--dark" src="/brand/logo-icon-dark.svg" alt="" aria-hidden="true" />
             <img className="brand-logo-icon brand-logo-icon--light" src="/brand/logo-icon-light.svg" alt="" aria-hidden="true" />
           </a>
@@ -677,17 +678,15 @@ function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, f
               ))}
             </div>
           ))}
-          {filesAssistantMinimized && (
-            <div className="nav-group nav-group--assistant">
-              <p className="nav-group__label">Assistant</p>
-              <button className="nav-link nav-link--assistant" type="button" data-assistant-restore aria-label="Open Ask My Files assistant" onClick={onRestoreFilesAssistant} title="Open Ask My Files">
-                <MessageSquareText size={17} strokeWidth={1.8} aria-hidden="true" />
-                <span>Open Ask My Files</span>
-              </button>
-            </div>
-          )}
         </nav>
         <div className="sidebar__bottom">
+          {filesAssistantMinimized && (
+            <button className="sidebar-assistant-restore" type="button" data-assistant-restore aria-label="Open Ask My Files assistant" onClick={onRestoreFilesAssistant}>
+              <Sparkles size={17} strokeWidth={1.8} aria-hidden="true" />
+              <span>Ask My Files</span>
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          )}
           <div className="sidebar-storage" title={collapsed ? `Storage used: ${usage ? formatBytes(usage.storage_bytes) : "unavailable"}` : undefined}>
             <div className="sidebar-storage__label"><HardDrive size={15} aria-hidden="true" /><span>Storage used</span></div>
             <strong>{usage ? formatBytes(usage.storage_bytes) : "—"}</strong>

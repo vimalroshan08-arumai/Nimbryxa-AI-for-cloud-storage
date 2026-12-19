@@ -6,7 +6,7 @@
 }
 
 .customer-care--paired {
-  right: 96px;
+  right: 98px;
 }
 
 .customer-care__launcher {
@@ -36,7 +36,8 @@
 
 .customer-care__tooltip {
   position: absolute;
-  right: calc(100% + 10px);
+  right: 0;
+  bottom: calc(100% + 10px);
   padding: 6px 9px;
   border: 1px solid #3a3f48;
   border-radius: 6px;
@@ -45,7 +46,7 @@
   font-size: 11px;
   opacity: 0;
   pointer-events: none;
-  transform: translateX(3px);
+  transform: translateY(3px);
   transition: opacity 120ms ease, transform 120ms ease;
   white-space: nowrap;
 }
@@ -53,7 +54,7 @@
 .customer-care__launcher:hover .customer-care__tooltip,
 .customer-care__launcher:focus-visible .customer-care__tooltip {
   opacity: 1;
-  transform: translateX(0);
+  transform: translateY(0);
 }
 
 .customer-care__panel {
