@@ -3943,3 +3943,76 @@ h3 {
 .brand-logo--light { display: none; }
 [data-theme="light"] .brand-logo--dark { display: none; }
 [data-theme="light"] .brand-logo--light { display: block; }
+
+/* A compact navigation rail keeps the workspace visible while preserving every destination. */
+.sidebar__controls { display: flex; align-items: center; }
+.sidebar__collapse { display: inline-flex; flex: 0 0 auto; }
+.brand-logo-icon { display: none; width: 34px; height: 34px; flex: 0 0 auto; }
+.brand-logo-icon--light { display: none; }
+[data-theme="light"] .brand-logo-icon--dark { display: none; }
+[data-theme="light"] .brand-logo-icon--light { display: block; }
+.nav-link--assistant { color: var(--sidebar-accent); }
+
+.app-shell--sidebar-collapsed .sidebar {
+  width: 72px;
+  padding-inline: 9px;
+  transition: width 180ms ease;
+}
+.app-shell--sidebar-collapsed .workspace {
+  margin-left: 72px;
+  transition: margin-left 180ms ease;
+}
+.sidebar--collapsed .sidebar__top { flex-direction: column; justify-content: center; gap: 10px; padding-inline: 0; }
+.sidebar--collapsed .brand { justify-content: center; }
+.sidebar--collapsed .brand-logo { display: none; }
+.sidebar--collapsed .brand-logo-icon { display: block; }
+[data-theme="light"] .sidebar--collapsed .brand-logo-icon--dark { display: none; }
+[data-theme="light"] .sidebar--collapsed .brand-logo-icon--light { display: block; }
+.sidebar--collapsed .sidebar__controls { flex-direction: column; }
+.sidebar--collapsed .sidebar__nav { gap: 14px; padding-inline: 0; }
+.sidebar--collapsed .nav-group__label,
+.sidebar--collapsed .nav-link > span,
+.sidebar--collapsed .sidebar-storage__label > span,
+.sidebar--collapsed .sidebar-storage > strong,
+.sidebar--collapsed .sidebar-storage > span,
+.sidebar--collapsed .sidebar-account__email,
+.sidebar--collapsed .sidebar-account > svg,
+.sidebar--collapsed .new-menu > summary > span,
+.sidebar--collapsed .new-menu > summary > svg:last-child { display: none; }
+.sidebar--collapsed .nav-link { justify-content: center; gap: 0; padding-inline: 0; }
+.sidebar--collapsed .sidebar__new > summary { justify-content: center; padding-inline: 0; }
+.sidebar--collapsed .sidebar-storage { display: grid; min-height: 42px; place-items: center; margin-inline: 0; padding: 8px; }
+.sidebar--collapsed .sidebar-storage__label { justify-content: center; }
+.sidebar--collapsed .sidebar__bottom { align-items: stretch; }
+.sidebar--collapsed .sidebar-account { justify-content: center; padding-inline: 0; }
+.sidebar--collapsed .sidebar-profile > summary { justify-content: center; }
+.sidebar--collapsed .sidebar-profile__menu { left: calc(100% + 8px); bottom: 0; width: 205px; }
+
+@media (max-width: 680px) {
+  .sidebar__collapse { display: none !important; }
+  .app-shell--sidebar-collapsed .sidebar {
+    width: min(290px, calc(100vw - 54px));
+    padding: 17px 13px 13px;
+  }
+  .app-shell--sidebar-collapsed .workspace { margin-left: 0; }
+  .sidebar--collapsed .sidebar__top { flex-direction: row; justify-content: space-between; gap: 0; padding: 0 7px 22px; }
+  .sidebar--collapsed .brand { justify-content: flex-start; }
+  .sidebar--collapsed .brand-logo { display: block; }
+  .sidebar--collapsed .brand-logo-icon { display: none; }
+  .sidebar--collapsed .sidebar__controls { flex-direction: row; }
+  .sidebar--collapsed .sidebar__nav { gap: 18px; padding-inline: 3px; }
+  .sidebar--collapsed .nav-group__label,
+  .sidebar--collapsed .nav-link > span,
+  .sidebar--collapsed .sidebar-storage__label > span,
+  .sidebar--collapsed .sidebar-storage > strong,
+  .sidebar--collapsed .sidebar-storage > span,
+  .sidebar--collapsed .sidebar-account__email,
+  .sidebar--collapsed .sidebar-account > svg,
+  .sidebar--collapsed .new-menu > summary > span,
+  .sidebar--collapsed .new-menu > summary > svg:last-child { display: revert; }
+  .sidebar--collapsed .nav-link { justify-content: flex-start; gap: 11px; padding-inline: 11px; }
+  .sidebar--collapsed .sidebar__new > summary { justify-content: flex-start; padding-inline: 13px; }
+  .sidebar--collapsed .sidebar-storage { display: block; min-height: 0; margin: 0 2px 8px; padding: 11px; }
+  .sidebar--collapsed .sidebar-storage__label { justify-content: flex-start; }
+  .sidebar--collapsed .sidebar-account { justify-content: flex-start; padding: 9px 5px 2px; }
+}

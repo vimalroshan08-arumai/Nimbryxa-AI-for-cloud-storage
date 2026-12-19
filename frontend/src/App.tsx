@@ -27,6 +27,7 @@ import {
   MessageSquareText,
   Moon,
   PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Search,
   Settings,
@@ -534,7 +535,7 @@ function NewMenu({ onUpload, onCreateFolder, className = "" }: {
 }) {
   return (
     <details className={`new-menu ${className}`}>
-      <summary className="button button--primary">
+      <summary className="button button--primary" title="Create or upload files">
         <Plus size={16} aria-hidden="true" />
         <span>New</span>
         <ChevronDown size={14} aria-hidden="true" />
@@ -557,11 +558,15 @@ function NewMenu({ onUpload, onCreateFolder, className = "" }: {
   );
 }
 
-function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, trashCount, userEmail, onSignOut, onDownload, onUpload, onCreateFolder }: {
+function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, filesAssistantMinimized, onRestoreFilesAssistant, theme, toggleTheme, usage, trashCount, userEmail, onSignOut, onDownload, onUpload, onCreateFolder }: {
   page: PageId;
   setPage: (page: PageId) => void;
   open: boolean;
   onClose: () => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  filesAssistantMinimized: boolean;
+  onRestoreFilesAssistant: () => void;
   theme: "dark" | "light";
   toggleTheme: () => void;
   usage: StorageUsage | null;
@@ -625,7 +630,7 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
       <aside
         id="primary-navigation"
         ref={sidebarRef}
-        className={`sidebar ${open ? "sidebar--open" : ""}`}
+        className={`sidebar ${open ? "sidebar--open" : ""} ${collapsed ? "sidebar--collapsed" : ""}`}
         role={open ? "dialog" : undefined}
         aria-modal={open ? true : undefined}
         aria-label="Main navigation"
@@ -634,10 +639,17 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
         <div className="sidebar__top">
           <a className="brand" href="/" aria-label="Nimbryxa AI overview" onClick={(event) => { event.preventDefault(); setPage("dashboard"); onClose(); }}>
             <img className="brand-logo" src="/brand/logo-horizontal-dark.svg" alt="Nimbryxa AI" />
+            <img className="brand-logo-icon brand-logo-icon--dark" src="/brand/logo-icon-dark.svg" alt="" aria-hidden="true" />
+            <img className="brand-logo-icon brand-logo-icon--light" src="/brand/logo-icon-light.svg" alt="" aria-hidden="true" />
           </a>
-          <button className="icon-button sidebar__close" type="button" aria-label="Close navigation" onClick={onClose}>
-            <PanelLeftClose size={18} aria-hidden="true" />
-          </button>
+          <div className="sidebar__controls">
+            <button className="icon-button sidebar__collapse" type="button" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-controls="primary-navigation" aria-expanded={!collapsed} onClick={onToggleCollapsed}>
+              {collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
+            </button>
+            <button className="icon-button sidebar__close" type="button" aria-label="Close navigation" onClick={onClose}>
+              <PanelLeftClose size={18} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <NewMenu
           className="sidebar__new"
@@ -653,6 +665,8 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
                   className={`nav-link ${page === id ? "nav-link--active" : ""}`}
                   type="button"
                   key={id}
+                  aria-label={collapsed ? label : undefined}
+                  title={collapsed ? label : undefined}
                   aria-current={page === id ? "page" : undefined}
                   onClick={() => { setPage(id); onClose(); }}
                 >
@@ -663,18 +677,27 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
               ))}
             </div>
           ))}
+          {filesAssistantMinimized && (
+            <div className="nav-group nav-group--assistant">
+              <p className="nav-group__label">Assistant</p>
+              <button className="nav-link nav-link--assistant" type="button" data-assistant-restore aria-label="Open Ask My Files assistant" onClick={onRestoreFilesAssistant} title="Open Ask My Files">
+                <MessageSquareText size={17} strokeWidth={1.8} aria-hidden="true" />
+                <span>Open Ask My Files</span>
+              </button>
+            </div>
+          )}
         </nav>
         <div className="sidebar__bottom">
-          <div className="sidebar-storage">
+          <div className="sidebar-storage" title={collapsed ? `Storage used: ${usage ? formatBytes(usage.storage_bytes) : "unavailable"}` : undefined}>
             <div className="sidebar-storage__label"><HardDrive size={15} aria-hidden="true" /><span>Storage used</span></div>
             <strong>{usage ? formatBytes(usage.storage_bytes) : "—"}</strong>
             <span>{usage ? "Across your active files" : "Usage unavailable"}</span>
           </div>
-          <button className="nav-link" type="button" onClick={toggleTheme}>
+          <button className="nav-link" type="button" aria-label={collapsed ? `Switch to ${theme === "dark" ? "light" : "dark"} theme` : undefined} title={collapsed ? `Switch to ${theme === "dark" ? "light" : "dark"} theme` : undefined} onClick={toggleTheme}>
             {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
             <span>Switch to {theme === "dark" ? "light" : "dark"} theme</span>
           </button>
-          <button className={`nav-link ${page === "settings" ? "nav-link--active" : ""}`} type="button" aria-current={page === "settings" ? "page" : undefined} onClick={() => { setPage("settings"); onClose(); }}>
+          <button className={`nav-link ${page === "settings" ? "nav-link--active" : ""}`} type="button" aria-label={collapsed ? "Settings" : undefined} title={collapsed ? "Settings" : undefined} aria-current={page === "settings" ? "page" : undefined} onClick={() => { setPage("settings"); onClose(); }}>
             <Settings size={17} aria-hidden="true" /><span>Settings</span>
           </button>
           <details className="sidebar-profile">
@@ -842,6 +865,11 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     }
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem("nimbryxa-sidebar-collapsed") === "true"; } catch { return false; }
+  });
+  const [filesAssistantMinimized, setFilesAssistantMinimized] = useState(false);
+  const [activeAssistant, setActiveAssistant] = useState<"files" | "support" | null>(() => initialAssistantOpen ? "files" : null);
   const [files, setFiles] = useState<FileRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [shares, setShares] = useState<ShareRecord[]>([]);
@@ -1434,7 +1462,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
 
   return (
     <div
-      className="app-shell"
+      className={`app-shell ${sidebarCollapsed ? "app-shell--sidebar-collapsed" : ""}`}
       onDragEnter={handleDragEnter}
       onDragOver={(event) => { if (hasFiles(event)) event.preventDefault(); }}
       onDragLeave={handleDragLeave}
@@ -1446,6 +1474,14 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         setPage={setPage}
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((current) => {
+          const next = !current;
+          try { localStorage.setItem("nimbryxa-sidebar-collapsed", String(next)); } catch { /* Sidebar preference is optional. */ }
+          return next;
+        })}
+        filesAssistantMinimized={filesAssistantMinimized}
+        onRestoreFilesAssistant={() => { setFilesAssistantMinimized(false); setActiveAssistant("files"); setMobileNavOpen(false); }}
         theme={theme}
         toggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")}
         usage={usage}
@@ -1809,7 +1845,15 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           </div>
         </DialogFrame>
       )}
-      <AssistantDock token={token} initiallyOpen={initialAssistantOpen} />
+      <AssistantDock
+        token={token}
+        initiallyOpen={initialAssistantOpen}
+        active={activeAssistant}
+        onActiveChange={setActiveAssistant}
+        filesMinimized={filesAssistantMinimized}
+        onMinimizeFiles={() => setFilesAssistantMinimized(true)}
+        onRestoreFiles={() => setFilesAssistantMinimized(false)}
+      />
       <DownloadDialog open={downloadsOpen} initialPlatform={downloadPlatform} onClose={() => setDownloadsOpen(false)} />
       {isDraggingFiles && (
         <div className="drop-overlay" aria-live="polite">

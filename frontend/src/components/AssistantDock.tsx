@@ -7,11 +7,32 @@ type ActiveAssistant = "files" | "support" | null;
 export default function AssistantDock({
   token,
   initiallyOpen = false,
+  active: controlledActive,
+  onActiveChange,
+  filesMinimized = false,
+  onMinimizeFiles,
+  onRestoreFiles,
 }: {
   token?: string;
   initiallyOpen?: boolean;
+  active?: ActiveAssistant;
+  onActiveChange?: (active: ActiveAssistant) => void;
+  filesMinimized?: boolean;
+  onMinimizeFiles?: () => void;
+  onRestoreFiles?: () => void;
 }) {
-  const [active, setActive] = useState<ActiveAssistant>(() => token && initiallyOpen ? "files" : null);
+  const [localActive, setLocalActive] = useState<ActiveAssistant>(() => token && initiallyOpen ? "files" : null);
+  const active = controlledActive !== undefined ? controlledActive : localActive;
+
+  function setActive(next: ActiveAssistant) {
+    if (onActiveChange) onActiveChange(next);
+    else setLocalActive(next);
+  }
+
+  function openFiles() {
+    onRestoreFiles?.();
+    setActive("files");
+  }
 
   return (
     <>
@@ -19,9 +40,14 @@ export default function AssistantDock({
         <FloatingAssistant
           token={token}
           open={active === "files"}
-          onOpen={() => setActive("files")}
+          minimized={filesMinimized}
+          onOpen={openFiles}
+          onMinimize={() => {
+            onMinimizeFiles?.();
+            setActive(null);
+          }}
           onClose={() => setActive(null)}
-          restoreFocusOnClose={active === null}
+          restoreFocusOnClose={active === null && !filesMinimized}
         />
       )}
       <CustomerCareAssistant

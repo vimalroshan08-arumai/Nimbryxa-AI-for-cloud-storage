@@ -8,22 +8,24 @@ export default function FloatingAssistant({
   token,
   initiallyOpen = false,
   open,
+  minimized = false,
   onOpen,
+  onMinimize,
   onClose,
   restoreFocusOnClose = true,
 }: {
   token: string;
   initiallyOpen?: boolean;
   open?: boolean;
+  minimized?: boolean;
   onOpen?: () => void;
+  onMinimize?: () => void;
   onClose?: () => void;
   restoreFocusOnClose?: boolean;
 }) {
   const [internalOpen, setInternalOpen] = useState(initiallyOpen);
-  const [minimized, setMinimized] = useState(false);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  const restoreRef = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   const isOpen = open ?? internalOpen;
 
@@ -37,16 +39,12 @@ export default function FloatingAssistant({
   }
 
   useEffect(() => {
-    if (isOpen && minimized) {
-      restoreRef.current?.focus();
-      wasOpen.current = true;
-    } else if (isOpen) {
+    if (isOpen) {
       titleRef.current?.focus();
       wasOpen.current = true;
     } else if (wasOpen.current) {
       if (restoreFocusOnClose) launcherRef.current?.focus();
       wasOpen.current = false;
-      setMinimized(false);
     }
   }, [isOpen, minimized, restoreFocusOnClose]);
 
@@ -54,7 +52,7 @@ export default function FloatingAssistant({
     <div className="floating-assistant">
       <aside
         id="floating-assistant-panel"
-        className={`floating-assistant__panel ${minimized ? "is-minimized" : ""}`}
+        className="floating-assistant__panel"
         hidden={!isOpen}
         aria-label="Floating Ask My Files assistant"
       >
@@ -64,38 +62,26 @@ export default function FloatingAssistant({
             <h2 id="floating-assistant-title" ref={titleRef} tabIndex={-1}>Ask My Files</h2>
           </div>
           <div className="floating-assistant__actions">
-            {minimized ? (
-              <button
-                className="icon-button"
-                type="button"
-                ref={restoreRef}
-                aria-label="Restore AI assistant"
-                onClick={() => setMinimized(false)}
-              >
-                <Sparkles size={16} aria-hidden="true" />
-              </button>
-            ) : (
-              <button className="icon-button" type="button" aria-label="Minimize AI assistant" onClick={() => setMinimized(true)}>
-                <Minus size={17} aria-hidden="true" />
-              </button>
-            )}
+            <button className="icon-button" type="button" aria-label="Minimize AI assistant" title="Move Ask My Files to the sidebar" onClick={() => onMinimize?.()}>
+              <Minus size={17} aria-hidden="true" />
+            </button>
             <button
               className="icon-button"
               type="button"
               aria-label="Close AI assistant"
-              onClick={() => { changeOpen(false); setMinimized(false); }}
+              onClick={() => changeOpen(false)}
             >
               <X size={17} aria-hidden="true" />
             </button>
           </div>
         </header>
-        <div className="floating-assistant__body" hidden={minimized}>
+        <div className="floating-assistant__body">
           <Suspense fallback={<div className="floating-assistant__loading"><LoaderCircle className="spin" size={18} /> Loading Ask My Files…</div>}>
             <AIWorkspace token={token} mode="chat" />
           </Suspense>
         </div>
       </aside>
-      {!isOpen && (
+      {!isOpen && !minimized && (
         <button
           className="floating-assistant__launcher"
           type="button"
