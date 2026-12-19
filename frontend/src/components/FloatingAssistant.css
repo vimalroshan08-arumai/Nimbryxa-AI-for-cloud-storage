@@ -6,6 +6,7 @@
 }
 
 .floating-assistant__launcher {
+  position: relative;
   display: grid;
   width: 58px;
   height: 58px;
@@ -17,6 +18,28 @@
   color: #17130b;
   cursor: pointer;
   transition: background-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.floating-assistant__tooltip {
+  position: absolute;
+  right: calc(100% + 10px);
+  padding: 6px 9px;
+  border: 1px solid #3a3f48;
+  border-radius: 6px;
+  background: #181b21;
+  color: #f0f1f3;
+  font-size: 11px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+  white-space: nowrap;
+}
+
+.floating-assistant__launcher:hover .floating-assistant__tooltip,
+.floating-assistant__launcher:focus-visible .floating-assistant__tooltip {
+  opacity: 1;
+  transform: translateX(0);
 }
 
 .floating-assistant__launcher:hover {
@@ -262,6 +285,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .floating-assistant__launcher,
+  .floating-assistant__tooltip,
   .floating-assistant__panel {
     animation: none !important;
     transition-duration: 0.01ms !important;

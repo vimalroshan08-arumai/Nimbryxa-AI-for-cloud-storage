@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import {
   Activity,
   AlertCircle,
@@ -16,9 +16,10 @@ import {
   FileSearch,
   FileText,
   Folder,
+  FolderOpen,
   FolderPlus,
   HardDrive,
-  LayoutDashboard,
+  Home,
   LoaderCircle,
   LogOut,
   Menu,
@@ -40,7 +41,7 @@ import {
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import PublicHome from "./components/PublicHome";
-import FloatingAssistant from "./components/FloatingAssistant";
+import AssistantDock from "./components/AssistantDock";
 import DownloadDialog, { detectDownloadPlatform, type DownloadPlatform } from "./components/DownloadDialog";
 import {
   checkDuplicate,
@@ -72,7 +73,6 @@ import {
   uploadStorageObject,
   writeActivity,
   getPublicShare,
-  type ActivityRecord,
   type FileRecord,
   type FolderRecord,
   type ShareRecord,
@@ -88,38 +88,38 @@ type DialogMode = "rename" | "move" | "share" | "folder" | null;
 type Toast = { id: number; tone: "success" | "error" | "info"; message: string };
 type UploadItem = { id: string; name: string; progress: number; status: "uploading" | "done" | "error"; message?: string };
 
-const navigation: Array<{ label: string; items: Array<{ id: PageId; label: string; icon: typeof LayoutDashboard }> }> = [
+const navigation: Array<{ label: string; items: Array<{ id: PageId; label: string; icon: typeof Home }> }> = [
   {
-    label: "WORKSPACE",
+    label: "Workspace",
     items: [
-      { id: "dashboard", label: "Overview", icon: LayoutDashboard },
-      { id: "files", label: "All files", icon: Folder },
+      { id: "dashboard", label: "Home", icon: Home },
+      { id: "files", label: "My files", icon: Folder },
       { id: "recent", label: "Recent", icon: Clock3 },
       { id: "shared", label: "Shared links", icon: Share2 },
     ],
   },
   {
-    label: "INTELLIGENCE",
+    label: "AI tools",
     items: [
       { id: "search", label: "AI Search", icon: FileSearch },
       { id: "chat", label: "Ask My Files", icon: MessageSquareText },
     ],
   },
   {
-    label: "ARCHIVE",
+    label: "Archive",
     items: [{ id: "trash", label: "Trash", icon: Trash2 }],
   },
 ];
 
 const pageCopy: Record<PageId, { title: string; description: string }> = {
-  dashboard: { title: "Your files", description: "Manage and find files in your private workspace." },
-  files: { title: "All files", description: "Browse, organize and securely access your documents." },
-  recent: { title: "Recent activity", description: "Files you have added or updated most recently." },
-  shared: { title: "Shared links", description: "Manage read-only links and revoke access at any time." },
+  dashboard: { title: "Your files", description: "Folders and recent files, all in one place." },
+  files: { title: "My files", description: "Browse and organize your private files." },
+  recent: { title: "Recent", description: "Pick up where you left off." },
+  shared: { title: "Shared links", description: "Manage links you have created and revoke access at any time." },
   search: { title: "AI Search", description: "Find documents by name or meaning." },
   chat: { title: "Ask My Files", description: "Ask questions about your indexed documents." },
-  trash: { title: "Recently deleted", description: "Restore files or permanently remove them from your workspace." },
-  settings: { title: "Workspace settings", description: "Manage your theme, account and service status." },
+  trash: { title: "Trash", description: "Restore files or remove them permanently." },
+  settings: { title: "Settings", description: "Manage your account, appearance, and technical services." },
 };
 
 function messageOf(error: unknown, fallback: string) {
@@ -164,13 +164,6 @@ function displayDate(value: string) {
   return Number.isNaN(date.getTime())
     ? "Unknown date"
     : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(date);
-}
-
-function displayTime(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "Unknown time"
-    : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
 }
 
 function makeHash(buffer: ArrayBuffer) {
@@ -530,7 +523,37 @@ function SetupScreen() {
   );
 }
 
-function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, trashCount, userEmail, onSignOut, onDownload }: {
+function NewMenu({ onUpload, onCreateFolder, className = "" }: {
+  onUpload: () => void;
+  onCreateFolder: () => void;
+  className?: string;
+}) {
+  return (
+    <details className={`new-menu ${className}`}>
+      <summary className="button button--primary">
+        <Plus size={16} aria-hidden="true" />
+        <span>New</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </summary>
+      <div className="new-menu__items">
+        <button type="button" onClick={(event) => {
+          event.currentTarget.closest("details")?.removeAttribute("open");
+          onUpload();
+        }}>
+          <Upload size={15} aria-hidden="true" /> Upload files
+        </button>
+        <button type="button" onClick={(event) => {
+          event.currentTarget.closest("details")?.removeAttribute("open");
+          onCreateFolder();
+        }}>
+          <FolderPlus size={15} aria-hidden="true" /> Create folder
+        </button>
+      </div>
+    </details>
+  );
+}
+
+function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, trashCount, userEmail, onSignOut, onDownload, onUpload, onCreateFolder }: {
   page: PageId;
   setPage: (page: PageId) => void;
   open: boolean;
@@ -542,6 +565,8 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
   userEmail: string;
   onSignOut: () => void;
   onDownload: () => void;
+  onUpload: () => void;
+  onCreateFolder: () => void;
 }) {
   const initials = userEmail.slice(0, 1).toUpperCase() || "U";
   const sidebarRef = useRef<HTMLElement>(null);
@@ -610,6 +635,11 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
             <PanelLeftClose size={18} aria-hidden="true" />
           </button>
         </div>
+        <NewMenu
+          className="sidebar__new"
+          onUpload={onUpload}
+          onCreateFolder={onCreateFolder}
+        />
         <nav className="sidebar__nav">
           {navigation.map((group) => (
             <div className="nav-group" key={group.label}>
@@ -634,7 +664,7 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
           <div className="sidebar-storage">
             <div className="sidebar-storage__label"><HardDrive size={15} aria-hidden="true" /><span>Storage used</span></div>
             <strong>{usage ? formatBytes(usage.storage_bytes) : "—"}</strong>
-            <span>{usage ? `${usage.file_count.toLocaleString()} active files` : "Usage unavailable"}</span>
+            <span>{usage ? "Across your active files" : "Usage unavailable"}</span>
           </div>
           <button className="nav-link" type="button" onClick={toggleTheme}>
             {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
@@ -667,7 +697,7 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
   );
 }
 
-function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onTrash, onRestore, viewMode = "list" }: {
+function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onTrash, onRestore, onDownload, onUpload, onCreateFolder, emptyTitle, emptyMessage, viewMode = "list" }: {
   files: FileRecord[];
   onPreview: (file: FileRecord) => void;
   onInspect: (file: FileRecord) => void;
@@ -676,14 +706,25 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
   onShare: (file: FileRecord) => void;
   onTrash: (file: FileRecord) => void;
   onRestore: (file: FileRecord) => void;
+  onDownload: (file: FileRecord) => void;
+  onUpload?: () => void;
+  onCreateFolder?: () => void;
+  emptyTitle?: string;
+  emptyMessage?: string;
   viewMode?: "list" | "grid";
 }) {
   if (!files.length) {
     return (
       <div className="empty-state file-empty">
-        <Folder size={28} aria-hidden="true" />
-        <h3>No files here yet</h3>
-        <p>Upload a PDF, text document or image to get started.</p>
+        <FolderOpen size={28} aria-hidden="true" />
+        <h3>{emptyTitle ?? "No files here yet"}</h3>
+        <p>{emptyMessage ?? "Files in this view will appear here."}</p>
+        {(onUpload || onCreateFolder) && (
+          <div className="empty-state__actions">
+            {onUpload && <button className="button button--primary" type="button" onClick={onUpload}><Upload size={15} aria-hidden="true" /> Upload files</button>}
+            {onCreateFolder && <button className="button button--secondary" type="button" onClick={onCreateFolder}><FolderPlus size={15} aria-hidden="true" /> Create folder</button>}
+          </div>
+        )}
       </div>
     );
   }
@@ -692,11 +733,11 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
     <div className={`file-list file-list--${viewMode}`}>
       {viewMode === "list" && (
         <div className="file-list__head">
-          <span>NAME</span><span>TYPE</span><span>SIZE</span><span>UPDATED</span><span className="sr-only">ACTIONS</span>
+          <span>Name</span><span>Type</span><span>Size</span><span>Modified</span><span className="sr-only">Actions</span>
         </div>
       )}
       {files.map((file) => (
-        <article className={`file-row ${viewMode === "grid" ? "file-row--card" : ""}`} key={file.id}>
+        <article className={`file-row ${viewMode === "grid" ? "file-row--card" : ""}`} data-type={fileTypeLabel(file.mime_type)} key={file.id}>
           <div className="file-row__name">
             <button className="file-type-icon" type="button" onClick={() => onPreview(file)} aria-label={`Preview ${file.name}`}>
               {fileIcon(file)}
@@ -713,6 +754,7 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
             <summary aria-label={`Actions for ${file.name}`}><Ellipsis size={18} aria-hidden="true" /></summary>
             <div className="file-actions__menu">
               <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onPreview(file); }}>Preview</button>
+              <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onDownload(file); }}><Download size={14} /> Download</button>
               <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onInspect(file); }}>File details & AI</button>
               {file.deleted_at ? (
                 <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onRestore(file); }}><RotateCcw size={14} /> Restore</button>
@@ -728,6 +770,35 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
           </details>
         </article>
       ))}
+    </div>
+  );
+}
+
+function FolderGrid({ folders, selectedId, onSelect }: {
+  folders: FolderRecord[];
+  selectedId: string;
+  onSelect: (folder: FolderRecord) => void;
+}) {
+  if (!folders.length) return null;
+  return (
+    <div className="folder-grid" aria-label="Folders">
+      {folders.map((folder) => {
+        const selected = selectedId === folder.id;
+        return (
+          <button
+            className={`folder-card ${selected ? "folder-card--selected" : ""}`}
+            type="button"
+            key={folder.id}
+            aria-pressed={selected}
+            aria-label={`${selected ? "Clear filter for" : "Open"} folder ${folder.name}`}
+            onClick={() => onSelect(folder)}
+          >
+            <Folder size={18} aria-hidden="true" />
+            <span className="folder-card__name">{folder.name}</span>
+            {selected ? <span className="folder-card__current">Current</span> : <ChevronRight size={15} aria-hidden="true" />}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -766,12 +837,9 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [files, setFiles] = useState<FileRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [shares, setShares] = useState<ShareRecord[]>([]);
-  const [sharesLoaded, setSharesLoaded] = useState(false);
-  const [activities, setActivities] = useState<ActivityRecord[]>([]);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
   const [health, setHealth] = useState<Awaited<ReturnType<typeof getHealth>> | null>(null);
   const [healthError, setHealthError] = useState("");
-  const [activityError, setActivityError] = useState("");
   const [loading, setLoading] = useState(true);
   const [moreLoading, setMoreLoading] = useState(false);
   const [listError, setListError] = useState("");
@@ -804,6 +872,8 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [downloadPlatform, setDownloadPlatform] = useState<DownloadPlatform>(detectDownloadPlatform);
   const uploadInput = useRef<HTMLInputElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const token = session.access_token;
   const isTrash = page === "trash";
@@ -839,35 +909,20 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
 
   const refreshOverview = useCallback(async () => {
     if (!supabase) return;
-    const [folderResult, shareResult, usageResult, activityResult] = await Promise.allSettled([
+    const [folderResult, shareResult, usageResult] = await Promise.allSettled([
       listFolders(token),
       listShares(token),
       getStorageUsage(token),
-      supabase.from("activity_logs").select("id, action, file_id, details, created_at").order("created_at", { ascending: false }).limit(8),
     ]);
     if (folderResult.status === "fulfilled") setFolders(folderResult.value.items);
     else notify("error", `Folders could not be loaded: ${messageOf(folderResult.reason, "request failed")}`);
     if (shareResult.status === "fulfilled") {
       setShares(shareResult.value.items);
-      setSharesLoaded(true);
     } else {
-      setSharesLoaded(false);
       notify("error", `Shared links could not be loaded: ${messageOf(shareResult.reason, "request failed")}`);
     }
     if (usageResult.status === "fulfilled") setUsage(usageResult.value);
     else setUsage(null);
-    if (activityResult.status === "fulfilled") {
-      if (activityResult.value.error) {
-        setActivityError(activityResult.value.error.message);
-        setActivities([]);
-      } else {
-        setActivityError("");
-        setActivities((activityResult.value.data ?? []) as ActivityRecord[]);
-      }
-    } else {
-      setActivityError(messageOf(activityResult.reason, "Activity could not be loaded."));
-      setActivities([]);
-    }
   }, [notify, token]);
 
   useEffect(() => {
@@ -926,16 +981,24 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
 
   useEffect(() => {
     void refreshOverview();
+  }, [refreshOverview]);
+
+  useEffect(() => {
+    if (page !== "settings") return;
+    let active = true;
     void getHealth()
       .then((result) => {
+        if (!active) return;
         setHealth(result);
         setHealthError("");
       })
       .catch((error: unknown) => {
+        if (!active) return;
         setHealth(null);
         setHealthError(messageOf(error, "Worker health check failed."));
       });
-  }, [refreshOverview]);
+    return () => { active = false; };
+  }, [page]);
 
   const sortedFiles = useMemo(() => {
     const copy = [...files];
@@ -947,19 +1010,6 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   }, [files, page, sortMode]);
 
   const pageFiles = page === "dashboard" ? sortedFiles.slice(0, 6) : sortedFiles;
-  const activeShares = shares.filter((share) => !share.revoked_at && Date.parse(share.expires_at) > Date.now());
-  const breakdown = useMemo(() => {
-    const groups = new Map<string, { bytes: number; count: number }>();
-    for (const file of files) {
-      const type = fileTypeLabel(file.mime_type);
-      const group = groups.get(type) ?? { bytes: 0, count: 0 };
-      group.bytes += file.size_bytes;
-      group.count += 1;
-      groups.set(type, group);
-    }
-    return [...groups.entries()].sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 4);
-  }, [files]);
-  const breakdownBytes = breakdown.reduce((total, [, value]) => total + value.bytes, 0);
 
   async function writeLog(action: string, fileId: string | null, details: Record<string, unknown> = {}) {
     try {
@@ -1270,6 +1320,32 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     }
   }
 
+  function hasFiles(event: DragEvent<HTMLDivElement>) {
+    return Array.from(event.dataTransfer.types).includes("Files");
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLDivElement>) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setIsDraggingFiles(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setIsDraggingFiles(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setIsDraggingFiles(false);
+    void handleUploads(event.dataTransfer.files);
+  }
+
   const fileActions = {
     onPreview: (file: FileRecord) => void handleFileAction("preview", file),
     onInspect: (file: FileRecord) => void handleFileAction("inspect", file),
@@ -1278,12 +1354,19 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     onShare: (file: FileRecord) => void handleFileAction("share", file),
     onTrash: (file: FileRecord) => void handleFileAction("trash", file),
     onRestore: (file: FileRecord) => void handleFileAction("restore", file),
+    onDownload: (file: FileRecord) => void downloadFile(file),
   };
 
   const titleCopy = pageCopy[page];
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      onDragEnter={handleDragEnter}
+      onDragOver={(event) => { if (hasFiles(event)) event.preventDefault(); }}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <a className="skip-link" href="#main-content">Skip to content</a>
       <Sidebar
         page={page}
@@ -1297,6 +1380,14 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         userEmail={session.user.email ?? "Account"}
         onSignOut={() => void signOut()}
         onDownload={() => openDownloads()}
+        onUpload={() => {
+          setMobileNavOpen(false);
+          uploadInput.current?.click();
+        }}
+        onCreateFolder={() => {
+          setMobileNavOpen(false);
+          openDialog("folder");
+        }}
       />
       <div className="workspace">
         <header className="topbar">
@@ -1312,23 +1403,30 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             }}
           >
             <Search size={17} aria-hidden="true" />
-            <label htmlFor="global-file-search" className="sr-only">Search filenames</label>
+            <label htmlFor="global-file-search" className="sr-only">Search file names</label>
             <input
               ref={searchInput}
               id="global-file-search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onFocus={() => setPage((current) => current === "dashboard" ? "files" : current)}
-              placeholder="Search filenames…"
+              placeholder="Search files by name…"
               autoComplete="off"
             />
-            <kbd>CTRL K</kbd>
+            <button
+              className="global-search__semantic"
+              type="button"
+              aria-label="Search document content with AI"
+              title="Search document content with AI"
+              onClick={() => setPage("search")}
+            >
+              <FileSearch size={16} aria-hidden="true" />
+            </button>
+            <kbd>Ctrl K</kbd>
           </form>
           <div className="topbar__actions">
-            <span className={`service-dot ${health?.status === "ok" ? "service-dot--ok" : ""}`} title={healthError || (health?.status === "ok" ? "Worker online" : "Checking Worker")} />
-            <span className="topbar__service-label">{health?.status === "ok" ? "SYSTEM ONLINE" : healthError ? "WORKER OFFLINE" : "CONNECTING"}</span>
-            <button className="button button--primary topbar__upload" type="button" onClick={() => uploadInput.current?.click()}>
-              <Upload size={15} aria-hidden="true" /><span>Upload</span>
+            <button className="button button--primary topbar__upload" type="button" aria-label="Upload files" onClick={() => uploadInput.current?.click()}>
+              <Upload size={16} aria-hidden="true" /><span>Upload</span>
             </button>
             <input
               ref={uploadInput}
@@ -1353,12 +1451,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             <div className="page-heading__actions">
               {page === "files" && (
                 <button className="button button--secondary" type="button" onClick={() => openDialog("folder")}>
-                  <FolderPlus size={16} aria-hidden="true" /> New folder
-                </button>
-              )}
-              {page === "dashboard" && (
-                <button className="button button--primary" type="button" onClick={() => uploadInput.current?.click()}>
-                  <Plus size={16} aria-hidden="true" /> Add files
+                  <FolderPlus size={16} aria-hidden="true" /> Create folder
                 </button>
               )}
             </div>
@@ -1366,116 +1459,71 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
 
           <UploadQueue uploads={uploads.filter((item) => item.status === "uploading" || item.status === "error")} />
 
-          {page === "dashboard" && (
-            <div className="dashboard-layout">
-              <div className="dashboard-primary">
-                <section className="welcome-panel">
-                  <div className="welcome-panel__copy">
-                    <h2><span className="split-flap-line">Search, summarize,</span><span className="split-flap-line">and ask about your files.</span></h2>
-                    <p>Find documents by meaning, create summaries, and ask questions in English or Tamil.</p>
-                    <button className="button button--primary" type="button" onClick={() => setPage("search")}>
-                      <Sparkles size={16} aria-hidden="true" /> Search with AI <ChevronRight size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                  <div className="welcome-panel__mark" aria-hidden="true">
-                    <div className="orbit orbit--one" /><div className="orbit orbit--two" />
-                    <span><Cloud size={38} strokeWidth={1.1} /></span>
-                  </div>
-                </section>
-
-                <section className="metrics-strip" aria-label="Workspace overview">
-                  <div><span className="metric-label">ACTIVE FILES</span><strong>{usage ? usage.file_count.toLocaleString() : "—"}</strong><small>In your workspace</small></div>
-                  <div><span className="metric-label">STORAGE USED</span><strong>{usage ? formatBytes(usage.storage_bytes) : "—"}</strong><small>Across active files</small></div>
-                  <div><span className="metric-label">AI-INDEXED</span><strong>{usage && usage.indexed_count !== undefined ? usage.indexed_count.toLocaleString() : "—"}</strong><small>Workspace files</small></div>
-                  <div><span className="metric-label">ACTIVE LINKS</span><strong>{sharesLoaded ? activeShares.length : "—"}</strong><small>Read-only shares</small></div>
-                  <div><span className="metric-label">FOLDERS</span><strong>{usage && usage.folder_count !== undefined ? usage.folder_count.toLocaleString() : folders.length ? folders.length.toLocaleString() : "—"}</strong><small>Your workspace folders</small></div>
-                </section>
-
-                <section className="section-block">
-                  <div className="section-heading">
-                    <div><h2>Recently updated</h2><p>Latest files in your private workspace</p></div>
-                    <button className="text-button" type="button" onClick={() => setPage("files")}>View all <ChevronRight size={15} /></button>
-                  </div>
-                  {loading ? <LoadingMark label="Loading your files…" /> : listError ? (
-                    <div className="inline-notice inline-notice--error" role="alert">{listError} <button type="button" onClick={() => void refreshFiles()}>Retry</button></div>
-                  ) : <FileTable files={pageFiles} {...fileActions} />}
-                </section>
-
-                {cursor && (
-                  <button className="button button--secondary load-more" type="button" onClick={() => void loadMore()} disabled={moreLoading}>
-                    {moreLoading && <LoaderCircle className="spin" size={16} />} Load more files
-                  </button>
+          {page === "dashboard" && folders.length > 0 && (
+            <section className="folder-section">
+              <div className="section-heading">
+                <div><h2>Folders</h2><p>{folderFilter ? "Choose a folder or clear the current filter." : "Your folders, ready when you need them."}</p></div>
+                {page === "dashboard" && (
+                  <button className="text-button" type="button" onClick={() => setPage("files")}>Browse all <ChevronRight size={15} aria-hidden="true" /></button>
                 )}
-
-                <section className="section-block">
-                  <div className="section-heading">
-                    <div><h2>Workspace activity</h2><p>Recent changes recorded for your account</p></div>
-                    <Activity size={17} aria-hidden="true" />
-                  </div>
-                  {activityError ? (
-                    <p className="muted-copy">Activity log unavailable: {activityError}</p>
-                  ) : activities.length ? (
-                    <div className="activity-list">
-                      {activities.slice(0, 5).map((activity) => (
-                        <div className="activity-row" key={activity.id}>
-                          <span className="activity-row__icon"><Activity size={15} aria-hidden="true" /></span>
-                          <span><strong>{activity.action.replaceAll("_", " ")}</strong><small>{typeof activity.details?.name === "string" ? activity.details.name : "Workspace update"}</small></span>
-                          <time dateTime={activity.created_at}>{displayTime(activity.created_at)}</time>
-                        </div>
-                      ))}
-                    </div>
-                  ) : <p className="muted-copy">No account activity has been recorded yet.</p>}
-                </section>
               </div>
+              <FolderGrid
+                folders={folders}
+                selectedId={folderFilter}
+                onSelect={(folder) => {
+                  setFolderFilter((current) => current === folder.id ? "" : folder.id);
+                  setQuery("");
+                  setPage("files");
+                }}
+              />
+            </section>
+          )}
 
-              <aside className="dashboard-rail" aria-label="Workspace status">
-                <section className="rail-section rail-status">
-                  <div className="rail-title"><h2>System status</h2><span className={`status-chip ${health?.status === "ok" ? "status-chip--ok" : "status-chip--warn"}`}>{health?.status === "ok" ? "CONNECTED" : "UNAVAILABLE"}</span></div>
-                  <div className="status-line"><span><Cloud size={15} /> Worker API</span><strong>{health?.status === "ok" ? "Online" : "Offline"}</strong></div>
-                  <div className="status-line"><span><Sparkles size={15} /> AI service</span><strong>{health ? health.aiConfigured ? "Configured · not probed" : "Unavailable" : "Unknown"}</strong></div>
-                  <div className="status-line"><span><Database size={15} /> Redis</span><strong>{health ? health.redisRateLimit ? "Enabled" : "Optional" : "Unknown"}</strong></div>
-                  {healthError && <p className="muted-copy">{healthError}</p>}
-                  {!health?.aiConfigured && health && <p className="rail-note">File management stays available while AI is unavailable.</p>}
-                </section>
-
-                <section className="rail-section">
-                  <div className="rail-title"><h2>File types</h2><span className="mono-label">{files.length} loaded page</span></div>
-                  {breakdown.length ? (
-                    <>
-                      <div className="type-bar" aria-label="File type distribution">
-                        {breakdown.map(([type, value], index) => (
-                          <span key={type} className={`type-bar__segment type-bar__segment--${index}`} style={{ width: `${breakdownBytes ? (value.bytes / breakdownBytes) * 100 : 0}%` }} title={`${type}: ${value.count} files`} />
-                        ))}
-                      </div>
-                      <div className="type-breakdown">
-                        {breakdown.map(([type, value], index) => (
-                          <div key={type}><span><i className={`type-dot type-dot--${index}`} />{type}</span><strong>{value.count}</strong></div>
-                        ))}
-                      </div>
-                    </>
-                  ) : <p className="muted-copy">File breakdown will appear after you add files.</p>}
-                  <p className="rail-caption">Based on the currently loaded page of files.</p>
-                </section>
-
-                <section className="rail-section rail-ai">
-                  <div className="rail-ai__icon"><Sparkles size={18} /></div>
-                  <h2>Ask your files</h2>
-                  <p>Get a source-backed answer from your indexed documents.</p>
-                  <button className="button button--secondary button--wide" type="button" onClick={() => setPage("chat")}>
-                    Open assistant <ChevronRight size={15} />
-                  </button>
-                </section>
-
-                <section className="rail-section rail-secure">
-                  <ShieldCheck size={17} aria-hidden="true" />
-                  <p><strong>Private by default</strong><span>Files are stored in your private Supabase bucket.</span></p>
-                </section>
-              </aside>
-            </div>
+          {page === "dashboard" && (
+            <section className="section-block recent-files">
+              <div className="section-heading">
+                <div><h2>Recently updated</h2><p>Your latest files, sorted by modified date.</p></div>
+                <div className="recent-files__actions">
+                  <div className="view-switch" role="group" aria-label="File layout">
+                    <button type="button" aria-pressed={viewMode === "list"} onClick={() => setViewMode("list")}>List</button>
+                    <button type="button" aria-pressed={viewMode === "grid"} onClick={() => setViewMode("grid")}>Grid</button>
+                  </div>
+                  <button className="text-button" type="button" onClick={() => setPage("files")}>View all <ChevronRight size={15} aria-hidden="true" /></button>
+                </div>
+              </div>
+              {loading ? <LoadingMark label="Loading your files…" /> : listError ? (
+                <div className="inline-notice inline-notice--error" role="alert">{listError} <button type="button" onClick={() => void refreshFiles()}>Retry</button></div>
+              ) : (
+                <FileTable
+                  files={pageFiles}
+                  {...fileActions}
+                  viewMode={viewMode}
+                  emptyTitle="Your workspace is ready"
+                  emptyMessage="Upload a file to find, organize, and understand it here."
+                  onUpload={() => uploadInput.current?.click()}
+                  onCreateFolder={() => openDialog("folder")}
+                />
+              )}
+            </section>
           )}
 
           {(page === "files" || page === "recent" || page === "trash") && (
             <section className="file-browser section-block">
+              {page === "files" && folders.length > 0 && (
+                <div className="file-browser__folders">
+                  <div className="section-heading">
+                    <div><h2>Folders</h2><p>Choose a folder to filter your files.</p></div>
+                  </div>
+                  <FolderGrid
+                    folders={folders}
+                    selectedId={folderFilter}
+                    onSelect={(folder) => {
+                      setFolderFilter((current) => current === folder.id ? "" : folder.id);
+                      setQuery("");
+                    }}
+                  />
+                </div>
+              )}
               <div className="file-toolbar">
                 <div className="file-toolbar__filters">
                   {page === "files" && (
@@ -1509,7 +1557,15 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               {loading ? <LoadingMark label="Loading files…" /> : listError ? (
                 <div className="inline-notice inline-notice--error" role="alert">{listError}<button type="button" onClick={() => void refreshFiles()}>Retry</button></div>
               ) : (
-                <FileTable files={page === "recent" ? sortedFiles : files} {...fileActions} viewMode={viewMode} />
+                <FileTable
+                  files={sortedFiles}
+                  {...fileActions}
+                  viewMode={viewMode}
+                  emptyTitle={page === "trash" ? "Trash is empty" : page === "recent" ? "No recent files" : "No files yet"}
+                  emptyMessage={page === "trash" ? "Files you move to trash will be available to restore here." : "Upload a file to see it in this view."}
+                  onUpload={page === "trash" ? undefined : () => uploadInput.current?.click()}
+                  onCreateFolder={page === "files" ? () => openDialog("folder") : undefined}
+                />
               )}
               {cursor && !loading && (
                 <button className="button button--secondary load-more" type="button" onClick={() => void loadMore()} disabled={moreLoading}>
@@ -1542,7 +1598,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
 
           {(page === "search" || page === "chat") && (
             <Suspense fallback={<LoadingMark label="Loading AI workspace…" />}>
-              <AIWorkspace token={token} mode={page} />
+              <AIWorkspace token={token} mode={page} initialQuery={page === "search" ? query : ""} />
             </Suspense>
           )}
 
@@ -1574,11 +1630,6 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             </div>
           )}
         </main>
-        <footer className="workspace-footer">
-          <span><ShieldCheck size={14} /> PRIVATE WORKSPACE</span>
-          <span>AI processing uses the service configured for this project.</span>
-          <button type="button" onClick={() => setPage("settings")}>Service settings <ChevronRight size={13} /></button>
-        </footer>
       </div>
 
       <div className="toast-stack" aria-live="polite" aria-relevant="additions">
@@ -1685,8 +1736,17 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           </div>
         </DialogFrame>
       )}
-      <FloatingAssistant token={token} initiallyOpen={initialAssistantOpen} />
+      <AssistantDock token={token} initiallyOpen={initialAssistantOpen} />
       <DownloadDialog open={downloadsOpen} initialPlatform={downloadPlatform} onClose={() => setDownloadsOpen(false)} />
+      {isDraggingFiles && (
+        <div className="drop-overlay" aria-live="polite">
+          <div className="drop-overlay__panel">
+            <Upload size={24} aria-hidden="true" />
+            <strong>Drop files to upload</strong>
+            <span>Files will be added to your private workspace.</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1846,48 +1906,57 @@ export default function App() {
     };
   }, []);
 
-  if (shareToken) return <SharedDownload token={shareToken} />;
+  if (shareToken) return <><SharedDownload token={shareToken} /><AssistantDock /></>;
   if (isVerificationCallback.current && !authReady) return <main className="auth-loading"><LoadingMark label="Verifying your email…" /></main>;
   if (!authReady) return <main className="auth-loading"><LoadingMark label="Connecting to your account…" /></main>;
-  if (!session && !hasSupabaseConfig && authMode) return <SetupScreen />;
+  if (!session && !hasSupabaseConfig && authMode) return <><SetupScreen /><AssistantDock /></>;
   if (!session && !authMode) return (
-    <PublicHome
-      onGetStarted={() => openAuthScreen("register")}
-      onSignIn={() => openAuthScreen("login")}
-      onOpenAssistant={() => openAuthScreen("login", true)}
-    />
+    <>
+      <PublicHome
+        onGetStarted={() => openAuthScreen("register")}
+        onSignIn={() => openAuthScreen("login")}
+        onOpenAssistant={() => openAuthScreen("login", true)}
+      />
+      <AssistantDock />
+    </>
   );
   if (!session) return (
-    <AuthScreen
-      recovery={recovery}
-      initialMode={authMode ?? "login"}
-      returnAssistantOnAuth={assistantReturn}
-      verificationNotice={verificationNotice}
-      verificationError={verificationError}
-      verificationEmail={verificationEmail}
-      onRecoveryComplete={() => setRecovery(false)}
-      onSignupStart={() => { signupInProgress.current = true; }}
-      onSignupFinish={() => {
-        signupInProgress.current = false;
-        setSession(null);
-      }}
-    />
+    <>
+      <AuthScreen
+        recovery={recovery}
+        initialMode={authMode ?? "login"}
+        returnAssistantOnAuth={assistantReturn}
+        verificationNotice={verificationNotice}
+        verificationError={verificationError}
+        verificationEmail={verificationEmail}
+        onRecoveryComplete={() => setRecovery(false)}
+        onSignupStart={() => { signupInProgress.current = true; }}
+        onSignupFinish={() => {
+          signupInProgress.current = false;
+          setSession(null);
+        }}
+      />
+      <AssistantDock />
+    </>
   );
   if (recovery) return (
-    <AuthScreen
-      recovery
-      initialMode="login"
-      returnAssistantOnAuth={assistantReturn}
-      verificationNotice={verificationNotice}
-      verificationError={verificationError}
-      verificationEmail={verificationEmail}
-      onRecoveryComplete={() => setRecovery(false)}
-      onSignupStart={() => { signupInProgress.current = true; }}
-      onSignupFinish={() => {
-        signupInProgress.current = false;
-        setSession(null);
-      }}
-    />
+    <>
+      <AuthScreen
+        recovery
+        initialMode="login"
+        returnAssistantOnAuth={assistantReturn}
+        verificationNotice={verificationNotice}
+        verificationError={verificationError}
+        verificationEmail={verificationEmail}
+        onRecoveryComplete={() => setRecovery(false)}
+        onSignupStart={() => { signupInProgress.current = true; }}
+        onSignupFinish={() => {
+          signupInProgress.current = false;
+          setSession(null);
+        }}
+      />
+      <AssistantDock />
+    </>
   );
   return <AccountWorkspace session={session} initialAssistantOpen={assistantReturn} />;
 }

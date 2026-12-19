@@ -342,6 +342,65 @@ describe("Worker API", () => {
     }));
   });
 
+  it("answers public support questions from product facts without accessing private files", async () => {
+    let chatInput: Record<string, unknown> | undefined;
+    const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {
+      chatInput = inputs;
+      return { response: "Choose Forgot password? on the Sign In screen." };
+    });
+
+    const response = await app.request(
+      "/api/support",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.191" },
+        body: JSON.stringify({ message: "How do I reset my password?", language: "en" }),
+      },
+      { AI: mockAI(run) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      answer: "Choose Forgot password? on the Sign In screen.",
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith("@cf/meta/llama-3.1-8b-instruct-fp8-fast", expect.objectContaining({
+      messages: expect.arrayContaining([
+        expect.objectContaining({ role: "user", content: expect.stringContaining("How do I reset my password?") }),
+      ]),
+    }));
+    const messages = chatInput?.messages as Array<{ role: string; content: string }>;
+    expect(messages.some((message) => message.content.includes("private_document"))).toBe(false);
+    expect(messages[0].content).toContain("Do not claim to access documents");
+  });
+
+  it("validates support payloads and rate-limits support inference", async () => {
+    const invalid = await app.request(
+      "/api/support",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.192" },
+        body: JSON.stringify({ message: "Help", context: "private file text" }),
+      },
+      { AI: mockAI(async () => ({ response: "unused" })) },
+    );
+    expect(invalid.status).toBe(400);
+
+    const run = vi.fn(async () => ({ response: "Use the built-in help topics." }));
+    const env = { AI: mockAI(run) };
+    const headers = { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.193" };
+    const requests = await Promise.all(Array.from({ length: 11 }, () => app.request(
+      "/api/support",
+      { method: "POST", headers, body: JSON.stringify({ message: "Where do I find settings?" }) },
+      env,
+    )));
+
+    expect(requests.slice(0, 10).every((response) => response.status === 200)).toBe(true);
+    expect(requests[10].status).toBe(429);
+    expect(requests[10].headers.get("Retry-After")).toBeTruthy();
+    expect(run).toHaveBeenCalledTimes(10);
+  });
+
   it("stores summaries from Workers AI and tags the cache with model and file hash", async () => {
     const run = vi.fn(async () => ({ response: "A short, sourced summary." }));
     let updateBody: Record<string, unknown> | undefined;

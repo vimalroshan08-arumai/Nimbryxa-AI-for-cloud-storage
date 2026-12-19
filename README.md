@@ -88,6 +88,8 @@ Workers AI currently includes a free allocation of 10,000 Neurons per day. Usage
 
 AI inference failures and quota/rate-limit errors are surfaced to the caller. Semantic search falls back to authenticated keyword search when embeddings are unavailable. File management remains available without the AI binding.
 
+Nimbryxa Support uses the same chat model through a separate `/api/support` endpoint. It receives only the support question and selected language; it does not authenticate, query storage, retrieve document chunks, or receive private file contents. Requests are limited to 10 per IP per configured API rate-limit window (60 seconds by default), in addition to the shared API limiter. When AI is unavailable, the support panel offers built-in English and Tamil help topics. No customer support contact channel is configured, so the UI does not show a contact link.
+
 ### Embedding migration and re-indexing
 
 Apply `20261219132500_workers_ai_embedding_versions.sql` manually. It adds the model and generation to file/chunk metadata. Existing vectors remain in the database with an untracked legacy marker; they are not mixed with Workers AI vectors or returned by semantic search. Keyword search continues to work for those documents.

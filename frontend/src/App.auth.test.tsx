@@ -386,6 +386,39 @@ describe("Supabase email verification authentication", () => {
     expect(await screen.findByRole("heading", { name: "Your files" })).toBeVisible();
   });
 
+  it("keeps the signed-in home focused on files and folders", async () => {
+    const user = userEvent.setup();
+    authMocks.getSession.mockResolvedValue({ data: { session: createdSession }, error: null });
+    apiMocks.listFolders.mockResolvedValue({
+      items: [{
+        id: "folder-1",
+        name: "Projects",
+        color: "amber",
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }],
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Your files" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Open folder Projects" })).toBeVisible();
+    expect(screen.getByText("Your workspace is ready")).toBeVisible();
+    expect(screen.queryByText("System status")).not.toBeInTheDocument();
+    expect(screen.queryByText("AI-INDEXED")).not.toBeInTheDocument();
+    expect(screen.queryByText("SYSTEM ONLINE")).not.toBeInTheDocument();
+    expect(apiMocks.getHealth).not.toHaveBeenCalled();
+
+    await user.click(screen.getByText("New"));
+    expect(screen.getAllByRole("button", { name: "Upload files" })).not.toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Open folder Projects" }));
+    expect(await screen.findByRole("heading", { name: "My files" })).toBeVisible();
+    expect(apiMocks.listFiles).toHaveBeenLastCalledWith(
+      createdSession.access_token,
+      expect.objectContaining({ folderId: "folder-1" }),
+    );
+  });
+
   it("opens the same real-release download dialog from profile and Settings", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 404, ok: false }));

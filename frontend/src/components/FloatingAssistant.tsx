@@ -7,36 +7,55 @@ const AIWorkspace = lazy(() => import("./AIWorkspace"));
 export default function FloatingAssistant({
   token,
   initiallyOpen = false,
+  open,
+  onOpen,
+  onClose,
+  restoreFocusOnClose = true,
 }: {
   token: string;
   initiallyOpen?: boolean;
+  open?: boolean;
+  onOpen?: () => void;
+  onClose?: () => void;
+  restoreFocusOnClose?: boolean;
 }) {
-  const [open, setOpen] = useState(initiallyOpen);
+  const [internalOpen, setInternalOpen] = useState(initiallyOpen);
   const [minimized, setMinimized] = useState(false);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const restoreRef = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
+  const isOpen = open ?? internalOpen;
+
+  function changeOpen(nextOpen: boolean) {
+    if (open !== undefined) {
+      if (nextOpen) onOpen?.();
+      else onClose?.();
+    } else {
+      setInternalOpen(nextOpen);
+    }
+  }
 
   useEffect(() => {
-    if (open && minimized) {
+    if (isOpen && minimized) {
       restoreRef.current?.focus();
       wasOpen.current = true;
-    } else if (open) {
+    } else if (isOpen) {
       titleRef.current?.focus();
       wasOpen.current = true;
     } else if (wasOpen.current) {
-      launcherRef.current?.focus();
+      if (restoreFocusOnClose) launcherRef.current?.focus();
       wasOpen.current = false;
+      setMinimized(false);
     }
-  }, [open, minimized]);
+  }, [isOpen, minimized, restoreFocusOnClose]);
 
   return (
     <div className="floating-assistant">
       <aside
         id="floating-assistant-panel"
         className={`floating-assistant__panel ${minimized ? "is-minimized" : ""}`}
-        hidden={!open}
+        hidden={!isOpen}
         aria-label="Floating Ask My Files assistant"
       >
         <header className="floating-assistant__header">
@@ -64,7 +83,7 @@ export default function FloatingAssistant({
               className="icon-button"
               type="button"
               aria-label="Close AI assistant"
-              onClick={() => { setOpen(false); setMinimized(false); }}
+              onClick={() => { changeOpen(false); setMinimized(false); }}
             >
               <X size={17} aria-hidden="true" />
             </button>
@@ -76,16 +95,19 @@ export default function FloatingAssistant({
           </Suspense>
         </div>
       </aside>
-      {!open && (
+      {!isOpen && (
         <button
           className="floating-assistant__launcher"
           type="button"
           ref={launcherRef}
           aria-controls="floating-assistant-panel"
           aria-label="Open Ask My Files assistant"
-          onClick={() => setOpen(true)}
+          aria-expanded={false}
+          title="Open Ask My Files — ask questions about your documents"
+          onClick={() => changeOpen(true)}
         >
           <Sparkles size={23} strokeWidth={1.8} aria-hidden="true" />
+          <span className="floating-assistant__tooltip">Ask My Files</span>
         </button>
       )}
     </div>

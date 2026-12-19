@@ -82,6 +82,8 @@ export interface SearchResult {
   similarity?: number;
 }
 
+export type SupportLanguage = "en" | "ta";
+
 export class RequestError extends Error {
   constructor(
     message: string,
@@ -202,6 +204,20 @@ export function getHealth(): Promise<{
   redisRateLimit: boolean;
 }> {
   return requestJson("/api/health");
+}
+
+export async function askSupport(
+  message: string,
+  language: SupportLanguage,
+): Promise<{ answer: string }> {
+  const result = await requestJson<{ answer: string }>("/api/support", undefined, {
+    method: "POST",
+    body: JSON.stringify({ message, language }),
+  });
+  if (!result || typeof result.answer !== "string" || !result.answer.trim()) {
+    throw new RequestError("The support assistant returned an empty answer.", 502);
+  }
+  return result;
 }
 
 export function createFolder(token: string, name: string): Promise<{ folder: FolderRecord }> {

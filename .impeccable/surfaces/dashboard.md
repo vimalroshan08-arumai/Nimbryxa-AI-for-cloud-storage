@@ -1,17 +1,17 @@
-# Nimbryxa AI dashboard
+# Nimbryxa AI workspace
 
-Mode: Operate. Audience: individuals and small teams managing private documents. Task: find, upload, organize, and understand files; primary action: upload files. The dashboard must remain useful when optional AI, Redis, or Supabase configuration is unavailable. Use live account data and clear empty/error states; do not invent metrics or activity.
+Mode: Operate. Audience: individuals and small teams managing private documents. Task: find, upload, organize, and understand files; primary action: upload files. Keep file operations available when optional AI, Redis, or Supabase services are unavailable. Use live account data and clear empty/error states; do not invent files, quotas, activity, or service availability.
 
 ## Direction contract
 
-THESIS: A working cloud-storage control center where file operations stay primary and system state is immediately legible.
+THESIS: Nimbryxa is a calm private cloud drive where the user's files, folders, and everyday actions lead; system diagnostics stay in Settings.
 
-OWN-WORLD: Deep navy surfaces, fine cool-toned borders, restrained tonal depth, violet primary actions, cyan focus and wayfinding, green healthy states, red errors, condensed headings, and monospaced data. Keep the existing split-flap headline subtle. No railway copy, icons, or controls.
+OWN-WORLD: Nimbryxa Folder Atlas translates a garden guide map into a dark, amber workspace: near-black navigation, flat charcoal work areas, soft off-white type, and warm amber wayfinding capsules. Use readable system sans typography, open spacing, and distinct but restrained folder fields. The signature move is a selected-folder capsule that travels with the active folder while its complete name stays visible.
 
-STORY: The signed-in user sees their real files, storage use, processing state, and sharing state, then uploads, searches, or opens a document. Missing services explain the limitation without blocking file management.
+STORY: The user sees real folders and recently updated files immediately, then uploads, searches by name or document content, opens previews and details, or asks the assistant about indexed files. A truly empty workspace invites upload or folder creation. Missing AI or service availability never blocks ordinary file management.
 
-FIRST VIEWPORT: Desktop keeps the standard navigation rail at left, a large split-flap headline and working file index in the center, and compact account/system status at right. Tablet collapses navigation and moves status below the work area. Mobile uses a drawer, single-column panels, and a readable file list.
+FIRST VIEWPORT: A compact navigation rail holds the Nimbryxa logo, New menu, Home, My files, Recent, Shared links, AI Search, Ask My Files, Trash, Settings, theme, storage used, and account. The main surface starts with one search field and a modest Your files heading; real folders form a clean grid above the list-first recent file table. My files keeps sorting, folder filtering, and list/grid controls. At tablet widths the rail becomes a drawer; on mobile, the search and New action remain reachable and file metadata wraps without horizontal overflow.
 
-FORM: Latest user direction supersedes the earlier amber palette: use navy, violet, and cyan consistently while preserving the dashboard's Operate-mode layout and working storage flows.
+FORM: Use the assigned Nimbryxa Folder Atlas direction as the default after the user requested autonomous progress. Preserve the existing dark-amber brand, official logo, private file flows, standard navigation and controls, current theme preference, and all working AI and sharing features. Seed reference: seed:7c58ed3763d8cac8.
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance

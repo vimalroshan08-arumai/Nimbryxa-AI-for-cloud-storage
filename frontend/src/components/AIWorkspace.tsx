@@ -5,6 +5,7 @@ import { askFiles, searchFiles, type SearchResult } from "../lib/api";
 type Props = {
   token: string;
   mode: "search" | "chat";
+  initialQuery?: string;
 };
 
 type ChatMessage = {
@@ -18,9 +19,9 @@ type ChatMessage = {
   }>;
 };
 
-export default function AIWorkspace({ token, mode }: Props) {
+export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
   const [language, setLanguage] = useState<"en" | "ta">("en");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [semantic, setSemantic] = useState(false);
   const [searchState, setSearchState] = useState<"idle" | "loading" | "error">("idle");
@@ -31,6 +32,10 @@ export default function AIWorkspace({ token, mode }: Props) {
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState("");
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (mode === "search" && initialQuery) setQuery(initialQuery);
+  }, [initialQuery, mode]);
 
   useEffect(() => {
     if (mode !== "search") return;
