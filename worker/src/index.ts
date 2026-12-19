@@ -9,12 +9,9 @@ export interface Bindings {
   SUPABASE_SERVICE_ROLE_KEY?: string;
   STORAGE_BUCKET?: string;
   CORS_ORIGINS?: string;
-  AI_BASE_URL?: string;
-  AI_API_KEY?: string;
-  AI_ALLOW_LOCAL_HTTP?: string;
+  AI?: Ai;
   AI_CHAT_MODEL?: string;
   AI_EMBED_MODEL?: string;
-  AI_VECTOR_DIMENSIONS?: string;
   MAX_UPLOAD_MB?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
@@ -54,6 +51,11 @@ type FileRecord = {
   summary_short: string | null;
   summary_detailed: string | null;
   summary_language: string | null;
+  summary_sha256: string | null;
+  summary_model: string | null;
+  embedding_model: string | null;
+  embedding_sha256: string | null;
+  embedding_version: string | null;
 };
 
 type SearchHit = {
@@ -67,9 +69,14 @@ type SearchHit = {
 const app = new Hono<AppEnv>();
 const localWindows = new Map<string, { startedAt: number; count: number }>();
 const uuidSchema = z.string().uuid();
-const fileFields = "id,name,storage_path,mime_type,size_bytes,sha256,folder_id,category,created_at,updated_at,deleted_at,indexed_at,summary_short,summary_detailed,summary_language";
+const fileFields = "id,name,storage_path,mime_type,size_bytes,sha256,folder_id,category,created_at,updated_at,deleted_at,indexed_at,summary_short,summary_detailed,summary_language,summary_sha256,summary_model,embedding_model,embedding_sha256,embedding_version";
 const folderFields = "id,name,color,created_at,updated_at";
 const MAX_INDEX_CHARS = 120_000;
+const EMBEDDING_DIMENSIONS = 1024;
+const DEFAULT_CHAT_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+const DEFAULT_EMBED_MODEL = "@cf/baai/bge-m3";
+const LEGACY_EMBEDDING_MODEL = "legacy:untracked";
+const LEGACY_EMBEDDING_VERSION = "00000000-0000-0000-0000-000000000000";
 const ALLOWED_FILE_TYPES = new Set([
   "application/pdf",
   "text/plain",
@@ -280,53 +287,55 @@ async function ensureFolder(c: Context<AppEnv>, folderId: string | null | undefi
   if (!rows[0]) throw new ApiError(404, "Folder was not found.");
 }
 
-function aiBase(env: Bindings): URL {
-  if (!env.AI_BASE_URL) throw new ApiError(503, "AI is not configured. File storage still works without it.");
-  let url: URL;
-  try {
-    url = new URL(env.AI_BASE_URL);
-  } catch {
-    throw new ApiError(503, "The configured AI service URL is invalid.");
-  }
-  if (url.protocol === "https:") {
-    if (!env.AI_API_KEY) throw new ApiError(503, "The remote AI service must be authenticated with AI_API_KEY.");
-    return url;
-  }
-  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if (url.protocol !== "http:" || !loopback || env.AI_ALLOW_LOCAL_HTTP !== "true") {
-    throw new ApiError(503, "AI must use HTTPS remotely. HTTP is allowed only for explicitly enabled loopback development.");
-  }
-  return url;
+function chatModel(env: Bindings): string {
+  return env.AI_CHAT_MODEL?.trim() || DEFAULT_CHAT_MODEL;
 }
 
-async function aiRequest<T>(env: Bindings, path: string, body: unknown): Promise<T> {
-  const base = aiBase(env);
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (env.AI_API_KEY) headers.Authorization = `Bearer ${env.AI_API_KEY}`;
-  const response = await fetch(new URL(path.replace(/^\//, ""), `${base.toString().replace(/\/+$/, "")}/`), {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45_000),
-  });
-  if (!response.ok) {
-    console.error("AI provider returned an error", response.status);
-    throw new ApiError(502, "The configured AI service could not complete the request.");
+function embeddingModel(env: Bindings): string {
+  return env.AI_EMBED_MODEL?.trim() || DEFAULT_EMBED_MODEL;
+}
+
+async function aiRun(
+  env: Bindings,
+  operation: "chat" | "embeddings",
+  model: string,
+  inputs: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (!env.AI) throw new ApiError(503, "Workers AI is unavailable. File management remains available.");
+  try {
+    return await env.AI.run(model, inputs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    const limited = /quota|rate.?limit|neurons|billing/i.test(message);
+    console.warn("Workers AI request failed", {
+      operation,
+      category: limited ? "quota_or_rate_limit" : "upstream",
+    });
+    if (limited) {
+      throw new ApiError(429, "Workers AI quota or rate limit was reached. Try again later or check your Cloudflare plan.");
+    }
+    throw new ApiError(502, "Workers AI request failed. Check the model configuration and try again.");
   }
-  return (await response.json()) as T;
 }
 
 async function embedTexts(env: Bindings, inputs: string[]): Promise<number[][]> {
-  const result = await aiRequest<{ embeddings?: number[][] }>(env, "/api/embed", {
-    model: env.AI_EMBED_MODEL ?? "bge-m3",
-    input: inputs,
+  const result = await aiRun(env, "embeddings", embeddingModel(env), {
+    text: inputs,
+    truncate_inputs: false,
   });
-  const embeddings = result.embeddings;
-  const dimensions = Number(env.AI_VECTOR_DIMENSIONS ?? 1024);
-  if (!embeddings || embeddings.length !== inputs.length || embeddings.some((vector) => vector.length !== dimensions)) {
-    throw new ApiError(502, `The embedding model must return ${dimensions}-dimension vectors.`);
+  const shape = result.shape;
+  const embeddings = result.data;
+  if (
+    !Array.isArray(shape)
+    || shape[0] !== inputs.length
+    || shape[1] !== EMBEDDING_DIMENSIONS
+    || !Array.isArray(embeddings)
+    || embeddings.length !== inputs.length
+    || embeddings.some((vector) => !Array.isArray(vector) || vector.length !== EMBEDDING_DIMENSIONS)
+  ) {
+    throw new ApiError(502, `Workers AI embeddings must have ${EMBEDDING_DIMENSIONS} dimensions.`);
   }
-  return embeddings;
+  return embeddings as number[][];
 }
 
 async function chatCompletion(
@@ -334,15 +343,15 @@ async function chatCompletion(
   system: string,
   prompt: string,
 ): Promise<string> {
-  const result = await aiRequest<{ message?: { content?: string } }>(env, "/api/chat", {
-    model: env.AI_CHAT_MODEL ?? "qwen2.5:3b",
-    stream: false,
+  const result = await aiRun(env, "chat", chatModel(env), {
     messages: [
       { role: "system", content: system },
       { role: "user", content: prompt },
     ],
+    max_tokens: 768,
+    temperature: 0.2,
   });
-  const answer = result.message?.content?.trim();
+  const answer = typeof result.response === "string" ? result.response.trim() : "";
   if (!answer) throw new ApiError(502, "The AI service returned an empty response.");
   return answer;
 }
@@ -359,23 +368,46 @@ function splitPages(pages: Array<{ text: string; page: number | null }>) {
   return chunks;
 }
 
-async function retrieve(c: Context<AppEnv>, query: string, limit: number): Promise<SearchHit[]> {
+async function retrieve(
+  c: Context<AppEnv>,
+  query: string,
+  limit: number,
+): Promise<{ hits: SearchHit[]; semantic: boolean }> {
+  if (!c.env.AI) {
+    return {
+      hits: await rpc<SearchHit[]>(c, "keyword_search_documents", {
+        search_query: query,
+        match_count: limit,
+        match_user_id: c.get("user").id,
+      }),
+      semantic: false,
+    };
+  }
+
+  let embedding: number[];
   try {
-    const [embedding] = await embedTexts(c.env, [query]);
-    return await rpc<SearchHit[]>(c, "search_document_chunks", {
-      query_embedding: embedding,
-      match_count: limit,
-      match_user_id: c.get("user").id,
-    });
+    [embedding] = await embedTexts(c.env, [query]);
   } catch (error) {
     if (error instanceof ApiError && error.status === 400) throw error;
     console.warn("Semantic search unavailable; using keyword search.", error);
-    return rpc<SearchHit[]>(c, "keyword_search_documents", {
-      search_query: query,
+    return {
+      hits: await rpc<SearchHit[]>(c, "keyword_search_documents", {
+        search_query: query,
+        match_count: limit,
+        match_user_id: c.get("user").id,
+      }),
+      semantic: false,
+    };
+  }
+  return {
+    hits: await rpc<SearchHit[]>(c, "search_document_chunks", {
+      query_embedding: embedding,
       match_count: limit,
       match_user_id: c.get("user").id,
-    });
-  }
+      match_embedding_model: embeddingModel(c.env),
+    }),
+    semantic: true,
+  };
 }
 
 function urlEncodedPath(path: string): string {
@@ -383,23 +415,11 @@ function urlEncodedPath(path: string): string {
 }
 
 app.get("/api/health", async (c) => {
-  let aiAvailable = false;
-  if (c.env.AI_BASE_URL) {
-    try {
-      const ai = aiBase(c.env);
-      const response = await fetch(new URL("/api/tags", ai), {
-        headers: c.env.AI_API_KEY ? { Authorization: `Bearer ${c.env.AI_API_KEY}` } : undefined,
-        signal: AbortSignal.timeout(3_000),
-      });
-      aiAvailable = response.ok;
-    } catch {
-      aiAvailable = false;
-    }
-  }
   return c.json({
     status: "ok",
-    aiConfigured: Boolean(c.env.AI_BASE_URL),
-    aiAvailable,
+    aiConfigured: Boolean(c.env.AI),
+    aiAvailable: null,
+    aiStatus: c.env.AI ? "configured" : "unavailable",
     redisRateLimit: Boolean(c.env.UPSTASH_REDIS_REST_URL && c.env.UPSTASH_REDIS_REST_TOKEN),
   });
 });
@@ -605,28 +625,61 @@ app.post("/api/files/:id/index", authMiddleware, async (c) => {
   if (total === 0 || total > MAX_INDEX_CHARS) return jsonError(c, 400, "No readable text was found, or the document exceeds the 120,000 character limit.");
   const chunks = splitPages(pages);
   if (!chunks.length) return jsonError(c, 400, "No readable text was found in the document.");
+  const model = embeddingModel(c.env);
+  if (
+    file.embedding_model === model
+    && file.embedding_sha256 === file.sha256
+    && file.embedding_version
+  ) {
+    return c.json({ indexed: 0, cached: true });
+  }
   const embeddings: number[][] = [];
   for (let i = 0; i < chunks.length; i += 16) {
     embeddings.push(...await embedTexts(c.env, chunks.slice(i, i + 16).map((chunk) => chunk.content)));
   }
   const uid = c.get("user").id;
-  const deleteParams = new URLSearchParams({ file_id: `eq.${file.id}`, user_id: `eq.${uid}` });
-  await dbRequest(c, `document_chunks?${deleteParams}`, { method: "DELETE" });
+  const version = crypto.randomUUID();
+  const chunkParams = new URLSearchParams({
+    on_conflict: "file_id,embedding_model,embedding_version,chunk_index",
+  });
   for (let offset = 0; offset < chunks.length; offset += 20) {
     const batch = chunks.slice(offset, offset + 20).map((chunk, index) => ({
       ...chunk,
       user_id: uid,
       file_id: file.id,
+      embedding_model: model,
+      embedding_version: version,
       embedding: embeddings[offset + index],
     }));
-    await dbRequest(c, "document_chunks", { method: "POST", body: JSON.stringify(batch) });
+    await dbRequest(c, `document_chunks?${chunkParams}`, {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates" },
+      body: JSON.stringify(batch),
+    });
   }
   const fileParams = new URLSearchParams({ id: `eq.${file.id}`, user_id: `eq.${uid}` });
   await dbRequest(c, `files?${fileParams}`, {
     method: "PATCH",
-    body: JSON.stringify({ indexed_at: new Date().toISOString() }),
+    body: JSON.stringify({
+      indexed_at: new Date().toISOString(),
+      embedding_model: model,
+      embedding_sha256: file.sha256,
+      embedding_version: version,
+    }),
   });
-  return c.json({ indexed: chunks.length });
+  // Delete only the generation we replaced; another index request may be in flight.
+  const staleParams = new URLSearchParams({
+    file_id: `eq.${file.id}`,
+    user_id: `eq.${uid}`,
+    embedding_model: `eq.${file.embedding_model ?? LEGACY_EMBEDDING_MODEL}`,
+    embedding_version: `eq.${file.embedding_version ?? LEGACY_EMBEDDING_VERSION}`,
+  });
+  try {
+    await dbRequest(c, `document_chunks?${staleParams}`, { method: "DELETE" });
+  } catch {
+    console.error("Old embedding generation cleanup failed", c.get("requestId"));
+  }
+  return c.json({ indexed: chunks.length, cached: false });
 });
 
 app.post("/api/search", authMiddleware, async (c) => {
@@ -635,17 +688,14 @@ app.post("/api/search", authMiddleware, async (c) => {
     limit: z.number().int().min(1).max(30).default(10),
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return jsonError(c, 400, "Search text must be between 2 and 200 characters.");
-  let semantic = true;
-  let results: SearchHit[];
+  let search: { hits: SearchHit[]; semantic: boolean };
   try {
-    results = await retrieve(c, parsed.data.query, parsed.data.limit);
+    search = await retrieve(c, parsed.data.query, parsed.data.limit);
   } catch (error) {
     console.error("Search failed", error);
     throw new ApiError(502, "Search is temporarily unavailable.");
   }
-  if (!c.env.AI_BASE_URL) semantic = false;
-  if (results.length && results.every((item) => item.similarity === undefined)) semantic = false;
-  return c.json({ results, semantic });
+  return c.json({ results: search.hits, semantic: search.semantic });
 });
 
 app.post("/api/summaries", authMiddleware, async (c) => {
@@ -657,13 +707,20 @@ app.post("/api/summaries", authMiddleware, async (c) => {
   if (!parsed.success) return jsonError(c, 400, "Summary request is invalid.");
   const file = await loadFile(c, parsed.data.file_id);
   const cached = parsed.data.mode === "short" ? file.summary_short : file.summary_detailed;
-  if (cached && file.summary_language === parsed.data.language && file.indexed_at && file.updated_at <= file.indexed_at) {
+  if (
+    cached
+    && file.summary_language === parsed.data.language
+    && file.summary_sha256 === file.sha256
+    && file.summary_model === chatModel(c.env)
+  ) {
     return c.json({ summary: cached, cached: true });
   }
   const params = new URLSearchParams({
     select: "content,page_number",
     file_id: `eq.${file.id}`,
     user_id: `eq.${c.get("user").id}`,
+    embedding_model: `eq.${file.embedding_model ?? LEGACY_EMBEDDING_MODEL}`,
+    embedding_version: `eq.${file.embedding_version ?? LEGACY_EMBEDDING_VERSION}`,
     order: "chunk_index.asc",
     limit: "80",
   });
@@ -681,6 +738,8 @@ app.post("/api/summaries", authMiddleware, async (c) => {
     body: JSON.stringify({
       [parsed.data.mode === "short" ? "summary_short" : "summary_detailed"]: summary,
       summary_language: parsed.data.language,
+      summary_sha256: file.sha256,
+      summary_model: chatModel(c.env),
     }),
   });
   return c.json({ summary, cached: false });
@@ -694,7 +753,7 @@ app.post("/api/chat", authMiddleware, async (c) => {
   if (!parsed.success) return jsonError(c, 400, "Ask a question between 2 and 1,000 characters.");
   let hits: SearchHit[];
   try {
-    hits = await retrieve(c, parsed.data.question, 8);
+    ({ hits } = await retrieve(c, parsed.data.question, 8));
   } catch (error) {
     console.error("Document retrieval failed", error);
     throw new ApiError(502, "Your files could not be searched right now.");
@@ -726,6 +785,8 @@ app.post("/api/files/:id/categorize", authMiddleware, async (c) => {
     select: "content",
     file_id: `eq.${file.id}`,
     user_id: `eq.${c.get("user").id}`,
+    embedding_model: `eq.${file.embedding_model ?? LEGACY_EMBEDDING_MODEL}`,
+    embedding_version: `eq.${file.embedding_version ?? LEGACY_EMBEDDING_VERSION}`,
     order: "chunk_index.asc",
     limit: "8",
   });

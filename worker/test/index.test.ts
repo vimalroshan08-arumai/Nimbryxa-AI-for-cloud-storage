@@ -1,12 +1,35 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/index";
 
+const userId = "00000000-0000-4000-8000-000000000001";
+const fileId = "00000000-0000-4000-8000-000000000002";
+const authEnv = {
+  SUPABASE_URL: "https://project.supabase.co",
+  SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
+};
+
+type MockAiRun = (model: string, inputs: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+function mockAI(run: MockAiRun): Ai {
+  return { run } as unknown as Ai;
+}
+
+function stubSupabaseFetch(handler: (url: URL, init?: RequestInit) => Response) {
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.endsWith("/auth/v1/user")) {
+      return Promise.resolve(new Response(JSON.stringify({ id: userId }), { status: 200 }));
+    }
+    return Promise.resolve(handler(new URL(url), init));
+  }));
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("Worker API", () => {
-  it("reports optional services as unavailable when not configured", async () => {
+  it("reports Workers AI as unavailable when no binding exists", async () => {
     const response = await app.request("/api/health", {}, {});
 
     expect(response.status).toBe(200);
@@ -14,8 +37,21 @@ describe("Worker API", () => {
     await expect(response.json()).resolves.toEqual({
       status: "ok",
       aiConfigured: false,
-      aiAvailable: false,
+      aiAvailable: null,
+      aiStatus: "unavailable",
       redisRateLimit: false,
+    });
+  });
+
+  it("reports a configured binding without claiming it has been probed", async () => {
+    const response = await app.request("/api/health", {}, {
+      AI: mockAI(async () => ({})),
+    });
+
+    await expect(response.json()).resolves.toMatchObject({
+      aiConfigured: true,
+      aiAvailable: null,
+      aiStatus: "configured",
     });
   });
 
@@ -29,14 +65,15 @@ describe("Worker API", () => {
   });
 
   it("rejects an invalid Supabase session before accessing private files", async () => {
+    const run = vi.fn(async () => ({}));
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 401 })));
 
     const response = await app.request(
       "/api/files",
       { headers: { Authorization: "Bearer invalid-session" } },
       {
-        SUPABASE_URL: "https://project.supabase.co",
-        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
+        ...authEnv,
+        AI: mockAI(run),
       },
     );
 
@@ -44,6 +81,7 @@ describe("Worker API", () => {
     await expect(response.json()).resolves.toEqual({
       error: "Your session is invalid or has expired. Sign in again.",
     });
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid public share token before storage access", async () => {
@@ -82,5 +120,306 @@ describe("Worker API", () => {
     );
 
     expect(response.status).toBe(415);
+  });
+
+  it("maps Workers AI BGE-M3 vectors into the authorized semantic search RPC", async () => {
+    const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {
+      if ("text" in inputs) {
+        return { shape: [1, 1024], data: [Array(1024).fill(0.25)] };
+      }
+      return { response: "unused" };
+    });
+    let rpcBody: Record<string, unknown> | undefined;
+    stubSupabaseFetch((url, init) => {
+      if (url.pathname.endsWith("/rpc/search_document_chunks")) {
+        rpcBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(JSON.stringify([{
+          file_id: fileId,
+          file_name: "report.pdf",
+          content: "Project results",
+          page_number: 1,
+          similarity: 0.9,
+        }]), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    const response = await app.request(
+      "/api/search",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer valid-session",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query: "project report" }),
+      },
+      { ...authEnv, AI: mockAI(run) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ semantic: true });
+    expect(run).toHaveBeenCalledWith("@cf/baai/bge-m3", {
+      text: ["project report"],
+      truncate_inputs: false,
+    });
+    expect(rpcBody).toMatchObject({
+      match_user_id: userId,
+      match_embedding_model: "@cf/baai/bge-m3",
+    });
+    expect((rpcBody?.query_embedding as number[])).toHaveLength(1024);
+  });
+
+  it("falls back to authenticated keyword search if Workers AI returns the wrong vector dimension", async () => {
+    const run = vi.fn(async () => ({ shape: [1, 768], data: [Array(768).fill(0.1)] }));
+    const calledRpcs: string[] = [];
+    stubSupabaseFetch((url) => {
+      if (url.pathname.includes("/rpc/")) calledRpcs.push(url.pathname);
+      return new Response("[]", { status: 200 });
+    });
+
+    const response = await app.request(
+      "/api/search",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer valid-session",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query: "project report" }),
+      },
+      { ...authEnv, AI: mockAI(run) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ results: [], semantic: false });
+    expect(calledRpcs).toEqual(["/rest/v1/rpc/keyword_search_documents"]);
+  });
+
+  it("reuses embeddings already generated for the active file hash and model", async () => {
+    const run = vi.fn(async () => ({}));
+    stubSupabaseFetch((url) => {
+      if (url.pathname.endsWith("/files")) {
+        return new Response(JSON.stringify([{
+          id: fileId,
+          user_id: userId,
+          name: "report.txt",
+          storage_path: `${userId}/${fileId}/report.txt`,
+          mime_type: "text/plain",
+          size_bytes: 200,
+          sha256: "b".repeat(64),
+          folder_id: null,
+          category: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          deleted_at: null,
+          indexed_at: "2026-01-01T00:00:00Z",
+          summary_short: null,
+          summary_detailed: null,
+          summary_language: null,
+          summary_sha256: null,
+          summary_model: null,
+          embedding_model: "@cf/baai/bge-m3",
+          embedding_sha256: "b".repeat(64),
+          embedding_version: "00000000-0000-4000-8000-000000000003",
+        }]), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    const response = await app.request(
+      `/api/files/${fileId}/index`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer valid-session",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ pages: [{ text: "Existing indexed content.", page: 1 }] }),
+      },
+      { ...authEnv, AI: mockAI(run) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ indexed: 0, cached: true });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("cleans up only the previously active embedding generation", async () => {
+    const oldVersion = "00000000-0000-4000-8000-000000000003";
+    let cleanup: URL | undefined;
+    stubSupabaseFetch((url, init) => {
+      if (url.pathname.endsWith("/files") && !init?.method) {
+        return new Response(JSON.stringify([{
+          id: fileId,
+          user_id: userId,
+          sha256: "b".repeat(64),
+          embedding_model: "old-model",
+          embedding_version: oldVersion,
+        }]), { status: 200 });
+      }
+      if (url.pathname.endsWith("/document_chunks") && init?.method === "DELETE") {
+        cleanup = url;
+      }
+      return new Response(null, { status: 204 });
+    });
+    const response = await app.request(
+      `/api/files/${fileId}/index`,
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer valid-session", "Content-Type": "application/json" },
+        body: JSON.stringify({ pages: [{ text: "New indexed content.", page: 1 }] }),
+      },
+      { ...authEnv, AI: mockAI(async () => ({ shape: [1, 1024], data: [Array(1024).fill(0.1)] })) },
+    );
+    expect(response.status).toBe(200);
+    expect(cleanup?.searchParams.get("embedding_model")).toBe("eq.old-model");
+    expect(cleanup?.searchParams.get("embedding_version")).toBe(`eq.${oldVersion}`);
+  });
+
+  it("maps Workers AI chat output and retains actual document source references", async () => {
+    const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {
+      if ("text" in inputs) return { shape: [1, 1024], data: [Array(1024).fill(0.1)] };
+      return { response: "The report lists project results. [1]" };
+    });
+    stubSupabaseFetch((url) => {
+      if (url.pathname.endsWith("/rpc/search_document_chunks")) {
+        return new Response(JSON.stringify([{
+          file_id: fileId,
+          file_name: "report.pdf",
+          content: "Project results",
+          page_number: 4,
+          similarity: 0.8,
+        }]), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    const response = await app.request(
+      "/api/chat",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer valid-session",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ question: "What are the results?" }),
+      },
+      { ...authEnv, AI: mockAI(run) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      answer: "The report lists project results. [1]",
+      sources: [{ file_id: fileId, file_name: "report.pdf", page_number: 4 }],
+    });
+    expect(run).toHaveBeenNthCalledWith(2, "@cf/meta/llama-3.1-8b-instruct-fp8-fast", expect.objectContaining({
+      messages: expect.arrayContaining([expect.objectContaining({ role: "user" })]),
+    }));
+  });
+
+  it("stores summaries from Workers AI and tags the cache with model and file hash", async () => {
+    const run = vi.fn(async () => ({ response: "A short, sourced summary." }));
+    let updateBody: Record<string, unknown> | undefined;
+    stubSupabaseFetch((url, init) => {
+      if (url.pathname.endsWith("/files")) {
+        if (init?.method === "PATCH") {
+          updateBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify([{
+          id: fileId,
+          user_id: userId,
+          name: "report.txt",
+          storage_path: `${userId}/${fileId}/report.txt`,
+          mime_type: "text/plain",
+          size_bytes: 200,
+          sha256: "a".repeat(64),
+          folder_id: null,
+          category: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          deleted_at: null,
+          indexed_at: "2026-01-01T00:00:00Z",
+          summary_short: null,
+          summary_detailed: null,
+          summary_language: null,
+          summary_sha256: null,
+          summary_model: null,
+          embedding_model: null,
+          embedding_sha256: null,
+          embedding_version: null,
+        }]), { status: 200 });
+      }
+      if (url.pathname.endsWith("/document_chunks")) {
+        return new Response(JSON.stringify([{ content: "The project met its milestone.", page_number: 1 }]), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    const response = await app.request(
+      "/api/summaries",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer valid-session",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ file_id: fileId, mode: "short", language: "en" }),
+      },
+      { ...authEnv, AI: mockAI(run) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ summary: "A short, sourced summary.", cached: false });
+    expect(updateBody).toMatchObject({
+      summary_short: "A short, sourced summary.",
+      summary_sha256: "a".repeat(64),
+      summary_model: "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+    });
+  });
+
+  it("surfaces quota failures instead of inventing a chat response", async () => {
+    const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {
+      if ("text" in inputs) return { shape: [1, 1024], data: [Array(1024).fill(0.1)] };
+      throw new Error("daily quota exceeded");
+    });
+    stubSupabaseFetch((url) => {
+      if (url.pathname.endsWith("/rpc/search_document_chunks")) {
+        return new Response(JSON.stringify([{
+          file_id: fileId,
+          file_name: "report.pdf",
+          content: "Project results",
+          page_number: null,
+          similarity: 0.8,
+        }]), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    const response = await app.request(
+      "/api/chat",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer valid-session",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ question: "Summarize my report" }),
+      },
+      { ...authEnv, AI: mockAI(run) },
+    );
+
+    expect(response.status).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: "Workers AI quota or rate limit was reached. Try again later or check your Cloudflare plan.",
+    });
+  });
+
+  it("enforces request rate limits without making a real AI request", async () => {
+    const headers = { "CF-Connecting-IP": "198.51.100.142" };
+    const env = { RATE_LIMIT_MAX: "1", RATE_LIMIT_WINDOW_SECONDS: "60" };
+    expect((await app.request("/api/health", { headers }, env)).status).toBe(200);
+    expect((await app.request("/api/health", { headers }, env)).status).toBe(429);
   });
 });

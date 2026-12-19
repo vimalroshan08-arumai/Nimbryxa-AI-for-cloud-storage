@@ -197,13 +197,13 @@ security invoker
 set search_path = ''
 as $$
   select dc.file_id, f.name, dc.content, dc.page_number,
-    (1 - (dc.embedding <=> query_embedding))::real
+    (1 - (dc.embedding operator(extensions.<=>) query_embedding))::real
   from public.document_chunks as dc
   join public.files as f on f.id = dc.file_id and f.user_id = dc.user_id
   where dc.user_id = (select auth.uid())
     and dc.user_id = match_user_id
     and f.deleted_at is null
-  order by dc.embedding <=> query_embedding
+  order by dc.embedding operator(extensions.<=>) query_embedding
   limit least(greatest(match_count, 1), 30);
 $$;
 

@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-React, Vite, TypeScript, Tailwind CSS, Cloudflare Workers, Supabase Auth, private Supabase Storage, PostgreSQL with pgvector, optional Upstash Redis, local Ollama.
+React, Vite, TypeScript, Tailwind CSS, Cloudflare Workers with Workers AI, Supabase Auth, private Supabase Storage, PostgreSQL with pgvector, optional Upstash Redis.
 
 ## Users
 
@@ -20,7 +20,7 @@ Nimbryxa AI stores files in private cloud storage and helps people search and un
 
 ## Positioning
 
-Private file management paired with multilingual document tools that can use locally run AI, without requiring a paid AI API for the basic setup.
+Private file management paired with multilingual document tools running through Cloudflare Workers AI, without requiring local model installation.
 
 ## Operating Context
 
@@ -31,7 +31,8 @@ Users sign in, upload and organize documents, retrieve files with names or natur
 - Authentication is provided by Supabase Auth; the Worker validates sessions and uses the user's JWT for row-level-secured database operations.
 - Files are stored in a private Supabase Storage bucket. Browser uploads go directly to Storage; the Worker handles metadata and lightweight API operations.
 - The database uses PostgreSQL RLS and pgvector. The embedding column is configured for 1024-dimensional BGE-M3 vectors.
-- Ollama is optional for local inference. A deployed Worker cannot reach a developer's localhost; a remote AI endpoint must be explicitly configured over authenticated HTTPS.
+- Chat, summaries, categorization, and embeddings use the Cloudflare Workers AI binding. Wrangler local development uses a remote binding and consumes the Cloudflare account's Workers AI quota.
+- The database uses 1024-dimensional BGE-M3 vectors with per-model, per-generation metadata. Legacy untracked vectors are retained but are not used in semantic search until their files are re-indexed.
 - Upstash Redis is optional. When unset, development uses a per-isolate in-memory limiter; production should configure Redis for shared rate limits.
 - AI processing and text extraction are optional and must not block core file management. Scanned PDFs require OCR, which is not included.
 - Browser speech synthesis is the default read-aloud mechanism. Available Tamil voices vary by device; an optional local eSpeak NG service may be configured.
@@ -43,7 +44,7 @@ Users sign in, upload and organize documents, retrieve files with names or natur
 - Use a near-black and charcoal interface with amber as the primary accent, muted green for healthy states, and red for errors and warnings.
 - Use condensed uppercase display type, monospaced data labels, fine panel borders, and restrained split-flap details; never use railway-specific copy or symbols.
 - Default to the dark control-center theme. Keep an accessible light theme available with the same semantic colors and hierarchy.
-- Keep private files and document text under user control; never send document content to a third party without an explicitly configured AI service.
+- Keep private files and document text under user control; process AI text only through the configured Cloudflare Workers AI binding.
 
 ## Evidence on Hand
 

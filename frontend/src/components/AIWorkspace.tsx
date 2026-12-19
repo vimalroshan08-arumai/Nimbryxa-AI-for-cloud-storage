@@ -128,7 +128,7 @@ export default function AIWorkspace({ token, mode }: Props) {
               : searchState === "error"
                 ? searchError
                 : query.trim().length < 2
-                  ? "Search terms are sent only to the AI service configured for this project."
+                  ? "Search uses this workspace's Cloudflare Workers AI binding when configured."
                   : results.length
                     ? `${results.length} matches · ${semantic ? "semantic search" : "keyword fallback"}`
                     : "No matching indexed text found."}
@@ -203,12 +203,12 @@ export default function AIWorkspace({ token, mode }: Props) {
                 Send question
               </button>
             </div>
-            <p className="muted-copy">Document text is sent only to the AI endpoint configured by the account owner.</p>
+            <p className="muted-copy">Relevant excerpts are processed by Cloudflare Workers AI for this workspace.</p>
           </form>
         </div>
       )}
-      <a className="ai-workspace__footnote" href="https://ollama.com" target="_blank" rel="noreferrer">
-        AI inference runs through the configured service <ArrowUpRight size={13} aria-hidden="true" />
+      <a className="ai-workspace__footnote" href="https://developers.cloudflare.com/workers-ai/" target="_blank" rel="noreferrer">
+        AI inference runs through Cloudflare Workers AI <ArrowUpRight size={13} aria-hidden="true" />
       </a>
     </section>
   );

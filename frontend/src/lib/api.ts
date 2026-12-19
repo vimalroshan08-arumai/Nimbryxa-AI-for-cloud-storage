@@ -161,7 +161,8 @@ export function getStorageUsage(token: string): Promise<StorageUsage> {
 export function getHealth(): Promise<{
   status: string;
   aiConfigured: boolean;
-  aiAvailable: boolean;
+  aiAvailable: null;
+  aiStatus: "configured" | "unavailable";
   redisRateLimit: boolean;
 }> {
   return requestJson("/api/health");
@@ -239,7 +240,7 @@ export function indexFile(
   token: string,
   id: string,
   pages: Array<{ text: string; page: number | null }>,
-): Promise<{ indexed: number }> {
+): Promise<{ indexed: number; cached: boolean }> {
   return requestJson(`/api/files/${id}/index`, token, {
     method: "POST",
     body: JSON.stringify({ pages }),

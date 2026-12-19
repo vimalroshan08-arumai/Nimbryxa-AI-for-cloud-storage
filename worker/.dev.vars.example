@@ -4,12 +4,9 @@ SUPABASE_PUBLISHABLE_KEY=""
 SUPABASE_SERVICE_ROLE_KEY=""
 CORS_ORIGINS="http://127.0.0.1:5173,http://localhost:5173"
 
-# Optional. Keep Ollama bound to loopback; never expose port 11434 to the network.
-AI_BASE_URL="http://127.0.0.1:11434"
-AI_ALLOW_LOCAL_HTTP="true"
-AI_CHAT_MODEL="qwen2.5:3b"
-AI_EMBED_MODEL="bge-m3"
-AI_API_KEY=""
+# Optional overrides; Workers AI is configured by the Wrangler AI binding.
+AI_CHAT_MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast"
+AI_EMBED_MODEL="@cf/baai/bge-m3"
 
 # Optional. Leave both empty for local in-memory rate limiting.
 UPSTASH_REDIS_REST_URL=""

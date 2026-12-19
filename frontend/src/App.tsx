@@ -989,8 +989,8 @@ function AccountWorkspace({ session }: {
           ? "No selectable PDF text was found. Scanned PDFs need OCR before indexing."
           : "This document contains no text to index.");
       }
-      await indexFile(token, file.id, pages);
-      notify("success", "Document text indexed for AI search.");
+      const result = await indexFile(token, file.id, pages);
+      notify("success", result.cached ? "Document text is already indexed for this version." : "Document text indexed for AI search.");
       await refreshFiles();
     } catch (error) {
       notify("error", messageOf(error, "Document indexing failed."));
@@ -1260,10 +1260,10 @@ function AccountWorkspace({ session }: {
                 <section className="rail-section rail-status">
                   <div className="rail-title"><h2>System status</h2><span className={`status-chip ${health?.status === "ok" ? "status-chip--ok" : "status-chip--warn"}`}>{health?.status === "ok" ? "CONNECTED" : "UNAVAILABLE"}</span></div>
                   <div className="status-line"><span><Cloud size={15} /> Worker API</span><strong>{health?.status === "ok" ? "Online" : "Offline"}</strong></div>
-                  <div className="status-line"><span><Sparkles size={15} /> AI service</span><strong>{health ? health.aiAvailable ? "Configured" : "Disabled" : "Unknown"}</strong></div>
+                  <div className="status-line"><span><Sparkles size={15} /> AI service</span><strong>{health ? health.aiConfigured ? "Configured · not probed" : "Unavailable" : "Unknown"}</strong></div>
                   <div className="status-line"><span><Database size={15} /> Redis</span><strong>{health ? health.redisRateLimit ? "Enabled" : "Optional" : "Unknown"}</strong></div>
                   {healthError && <p className="muted-copy">{healthError}</p>}
-                  {health?.aiAvailable === false && <p className="rail-note">File management stays available while AI is offline.</p>}
+                  {!health?.aiConfigured && health && <p className="rail-note">File management stays available while AI is unavailable.</p>}
                 </section>
 
                 <section className="rail-section">
@@ -1383,7 +1383,7 @@ function AccountWorkspace({ session }: {
               <section className="section-block settings-section">
                 <div className="section-heading"><div><h2>Services</h2><p>Availability reported by the Cloudflare Worker.</p></div><Activity size={17} /></div>
                 <div className="settings-service"><Cloud size={17} /><span><strong>Worker API</strong><small>{healthError || (health?.status === "ok" ? "Connected" : "Not available")}</small></span><span className={`status-chip ${health?.status === "ok" ? "status-chip--ok" : "status-chip--warn"}`}>{health?.status === "ok" ? "ONLINE" : "OFFLINE"}</span></div>
-                <div className="settings-service"><Sparkles size={17} /><span><strong>AI endpoint</strong><small>{health?.aiAvailable ? "Configured by the workspace owner" : "Optional · file management remains available"}</small></span><span className={`status-chip ${health?.aiAvailable ? "status-chip--ok" : "status-chip--muted"}`}>{health ? health.aiAvailable ? "READY" : "DISABLED" : "UNKNOWN"}</span></div>
+                <div className="settings-service"><Sparkles size={17} /><span><strong>Workers AI</strong><small>{health?.aiConfigured ? "Binding configured; availability is checked when used." : "Optional · file management remains available"}</small></span><span className="status-chip status-chip--muted">{health ? health.aiConfigured ? "CONFIGURED" : "UNAVAILABLE" : "UNKNOWN"}</span></div>
                 <div className="settings-service"><Database size={17} /><span><strong>Redis rate limiting</strong><small>Optional service, controlled by the Worker configuration.</small></span><span className="status-chip status-chip--muted">{health ? health.redisRateLimit ? "ENABLED" : "DISABLED" : "UNKNOWN"}</span></div>
               </section>
               <section className="section-block settings-section">

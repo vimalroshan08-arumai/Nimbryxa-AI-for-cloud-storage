@@ -1,13 +1,13 @@
 # Nimbryxa AI
 
-Private cloud file storage with Supabase Auth and Storage, a Cloudflare Worker API, optional local Ollama AI, and browser speech.
+Private cloud file storage with Supabase Auth and Storage, a Cloudflare Worker API and Workers AI, and browser speech.
 
 ## Requirements
 
 - Node.js 20.19+ or 22.12+ (the project is tested with a current Node release)
 - npm
 - A Supabase project for authentication, PostgreSQL, and Storage
-- Optional: Ollama and the models below
+- A Cloudflare account with Workers AI available (AI calls use Cloudflare quota, including local development)
 - Optional: an Upstash Redis REST database
 
 ## Local setup (Windows PowerShell)
@@ -21,6 +21,14 @@ npm install
 ```
 
 Edit `frontend/.env.local` and `worker/.dev.vars` with your own Supabase Project URL and publishable key. Set `SUPABASE_SERVICE_ROLE_KEY` only in `worker/.dev.vars`; it must never be placed in any `VITE_*` variable. The local files are ignored by Git.
+
+Authenticate Wrangler so the remote Workers AI binding can be used locally:
+
+```powershell
+npx wrangler login
+```
+
+Local AI calls execute remotely and count against the Cloudflare account's Workers AI quota. Automated tests use mock bindings and do not call Cloudflare.
 
 Start both the Worker and frontend:
 
@@ -46,7 +54,7 @@ Browser speech is used by default; eSpeak stays on loopback. Do not bake its loc
 
 1. Create a Supabase project and copy its Project URL and publishable key from the Dashboard's **Connect** dialog or **Project Settings → API Keys**.
 2. In **Authentication → URL Configuration**, allow the local redirect URLs `http://127.0.0.1:5173` and `http://localhost:5173`.
-3. Apply the SQL migration in `supabase/migrations/` using the Supabase SQL Editor. This is a manual step; local commands do not change a remote database.
+3. Apply all SQL migrations in `supabase/migrations/` in filename order using the Supabase SQL Editor. This is a manual step; local commands do not change a remote database.
 4. The migration enables RLS on the application tables, creates a private `nimbryxa-files` bucket, and restricts Storage reads and uploads to each authenticated user's folder. Do not make this bucket public.
 5. In `worker/.dev.vars`, set:
    - `SUPABASE_URL`: the project URL
@@ -56,27 +64,26 @@ Browser speech is used by default; eSpeak stays on loopback. Do not bake its loc
 
 Authentication uses Supabase email/password sign-up, sign-in, password reset, and persisted browser sessions. Supabase email confirmation and SMTP settings remain governed by your project's Auth settings.
 
-## Optional local AI with Ollama
+## Cloudflare Workers AI
 
-Install Ollama, then in PowerShell:
+The Worker uses its `AI` binding and requires no local model installation or AI API key. Model IDs can be overridden with the `AI_CHAT_MODEL` and `AI_EMBED_MODEL` Wrangler variables. Defaults:
 
-```powershell
-ollama pull qwen2.5:3b
-ollama pull bge-m3
-ollama serve
-```
+- Chat, summaries, and categorization: [`@cf/meta/llama-3.1-8b-instruct-fp8-fast`](https://developers.cloudflare.com/workers-ai/platform/pricing/).
+- Embeddings: [`@cf/baai/bge-m3`](https://developers.cloudflare.com/workers-ai/models/bge-m3/), with 1024-dimensional output confirmed by the [BAAI model card](https://huggingface.co/BAAI/bge-m3) and enforced by the database schema and Worker.
 
-Keep Ollama bound to loopback; do not expose port `11434` to the public internet. To enable it locally, set `AI_BASE_URL="http://127.0.0.1:11434"` and `AI_ALLOW_LOCAL_HTTP="true"` in `worker/.dev.vars`. Check connectivity with:
+BGE-M3 supports more than 100 languages. This documents model capability, not a verified Tamil quality score; live Tamil/English inference was not run during local checks.
 
-```powershell
-Invoke-RestMethod http://127.0.0.1:11434/api/tags
-```
+The checked-in `worker/wrangler.jsonc` defines the binding with `remote: true`. Run `npx wrangler login` and authorize the Cloudflare account before starting `npm run dev`. Local `wrangler dev` AI calls execute remotely and consume that account's Workers AI quota. Health reports the binding as configured, not verified online; availability is checked only when a model request is made.
 
-The configured models must be present for chat and embeddings. Semantic search falls back to keyword search when embeddings are unavailable. AI errors do not disable file management. If `AI_BASE_URL` is blank, AI endpoints report that AI is not configured.
+Workers AI currently includes a free allocation of 10,000 Neurons per day. Usage beyond this allocation requires a Workers Paid plan and is billed; this project does not enable or upgrade a plan automatically. Some models require a paid plan. Review current [pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) and [limits](https://developers.cloudflare.com/workers-ai/platform/limits/) before processing large collections.
 
-Deployed Workers cannot reach your computer's `localhost`. For deployed AI, set `AI_BASE_URL` to an explicitly configured authenticated HTTPS service and store its credential in the Worker secret `AI_API_KEY`. Never set a loopback URL for deployed AI. Do not send private document text to a service unless you have intentionally configured and trust it.
+AI inference failures and quota/rate-limit errors are surfaced to the caller. Semantic search falls back to authenticated keyword search when embeddings are unavailable. File management remains available without the AI binding.
 
-Local AI needs sufficient disk space for downloaded models and RAM for the selected models; the smaller chat model is a demo option, not a guarantee of fast responses.
+### Embedding migration and re-indexing
+
+Apply `20261219132500_workers_ai_embedding_versions.sql` manually. It adds the model and generation to file/chunk metadata. Existing vectors remain in the database with an untracked legacy marker; they are not mixed with Workers AI vectors or returned by semantic search. Keyword search continues to work for those documents.
+
+After applying the migration, sign in, open each indexed PDF or TXT file, and choose **Re-index text**. A new vector generation becomes active only after every chunk is stored, so a failed re-index leaves the previous generation intact. Old generations are removed after activation. Do not change `AI_EMBED_MODEL` to a different embedding model without planning to re-index each desired file; equal vector dimensions do not make different model spaces compatible. Migrations are manual; do not apply them automatically to production.
 
 ## Optional Upstash rate limiting
 
@@ -98,9 +105,9 @@ npx wrangler secret put SUPABASE_PUBLISHABLE_KEY
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 ```
 
-For remote AI or Upstash, configure their URL/model variables in the Cloudflare dashboard and add `AI_API_KEY` and/or `UPSTASH_REDIS_REST_TOKEN` with `npx wrangler secret put`. Keep `AI_ALLOW_LOCAL_HTTP` unset or `false` in production.
+Workers AI requires no AI key or endpoint secret; inference uses the configured binding. You may set `AI_CHAT_MODEL` and `AI_EMBED_MODEL` as Worker variables. For Upstash, configure its URL and add `UPSTASH_REDIS_REST_TOKEN` with `npx wrangler secret put`.
 
-The Wrangler config intentionally omits `secrets.required`: Wrangler filters local `.dev.vars` to only the declared names, which would prevent optional AI and Redis secrets from loading. Configure deployment secrets explicitly with Wrangler; local config remains optional.
+Configure Supabase and Upstash deployment secrets explicitly with Wrangler; local config remains optional.
 
 Deploy only when you choose to:
 
@@ -119,3 +126,11 @@ npm run test
 ```
 
 The tests cover Worker health/configuration handling, speech controls, and the optional eSpeak HTTP server.
+
+## Troubleshooting
+
+- **Remote binding unavailable locally:** run `npx wrangler login`, confirm the account has Workers AI access, and restart `npm run dev`.
+- **Model or quota error:** verify `AI_CHAT_MODEL`/`AI_EMBED_MODEL`, the account's current quota, and the model's plan requirements. The health endpoint does not execute inference.
+- **Search is keyword-only:** check the AI binding and re-index files after applying the embedding-version migration.
+- **Dimension error:** the configured embedding model must return 1024 values per text. Do not use a model with a different output dimension with this schema.
+- **Tamil quality:** BGE-M3 supports multilingual embeddings, but answer quality depends on the chat model. Validate representative Tamil queries in your Cloudflare account before production use.
