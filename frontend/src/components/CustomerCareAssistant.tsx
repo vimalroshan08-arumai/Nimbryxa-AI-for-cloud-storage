@@ -39,8 +39,8 @@ const helpArticles: HelpArticle[] = [
   {
     question: { en: "How does Ask My Files work?", ta: "Ask My Files எப்படி வேலை செய்கிறது?" },
     answer: {
-      en: "Index selectable text from a PDF or TXT file, then ask a question in Ask My Files. Answers use matching indexed passages and show file names and page references when available. It does not answer from files that have not been indexed.",
-      ta: "PDF அல்லது TXT கோப்பிலிருந்து தேர்ந்தெடுக்கக்கூடிய உரையை index செய்து, Ask My Files-ல் கேள்வி கேளுங்கள். பொருந்தும் indexed உரையைப் பயன்படுத்தி பதிலளிக்கும்; கிடைத்தால் கோப்புப் பெயர் மற்றும் பக்க எண்ணையும் காட்டும். Index செய்யாத கோப்பிலிருந்து பதில் கிடைக்காது.",
+      en: "Index selectable text from a PDF, TXT, or DOCX file, then ask a question in Ask My Files. Answers use matching indexed passages and show file names and page references when available. It does not answer from files that have not been indexed.",
+      ta: "PDF, TXT அல்லது DOCX கோப்பிலிருந்து தேர்ந்தெடுக்கக்கூடிய உரையை index செய்து, Ask My Files-ல் கேள்வி கேளுங்கள். பொருந்தும் indexed உரையைப் பயன்படுத்தி பதிலளிக்கும்; கிடைத்தால் கோப்புப் பெயர் மற்றும் பக்க எண்ணையும் காட்டும். Index செய்யாத கோப்பிலிருந்து பதில் கிடைக்காது.",
     },
   },
   {

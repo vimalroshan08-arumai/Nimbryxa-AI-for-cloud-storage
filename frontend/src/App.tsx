@@ -63,6 +63,7 @@ import {
   removeStorageObject,
   revokeShare,
   restoreFile,
+  purgeFile,
   safeFileName,
   setFileCategory,
   signedFileUrl,
@@ -172,7 +173,8 @@ function makeHash(buffer: ArrayBuffer) {
 
 function isIndexable(file: FileRecord | File) {
   const mimeType = "type" in file ? file.type : file.mime_type;
-  return mimeType === "application/pdf" || mimeType === "text/plain";
+  return mimeType === "application/pdf" || mimeType === "text/plain"
+    || mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 }
 
 function fileIcon(file: FileRecord) {
@@ -697,7 +699,7 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
   );
 }
 
-function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onTrash, onRestore, onDownload, onUpload, onCreateFolder, emptyTitle, emptyMessage, viewMode = "list" }: {
+function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onTrash, onRestore, onPurge, onDownload, onUpload, onCreateFolder, emptyTitle, emptyMessage, viewMode = "list" }: {
   files: FileRecord[];
   onPreview: (file: FileRecord) => void;
   onInspect: (file: FileRecord) => void;
@@ -706,6 +708,7 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
   onShare: (file: FileRecord) => void;
   onTrash: (file: FileRecord) => void;
   onRestore: (file: FileRecord) => void;
+  onPurge: (file: FileRecord) => void;
   onDownload: (file: FileRecord) => void;
   onUpload?: () => void;
   onCreateFolder?: () => void;
@@ -757,7 +760,10 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
               <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onDownload(file); }}><Download size={14} /> Download</button>
               <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onInspect(file); }}>File details & AI</button>
               {file.deleted_at ? (
-                <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onRestore(file); }}><RotateCcw size={14} /> Restore</button>
+                <>
+                  <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onRestore(file); }}><RotateCcw size={14} /> Restore</button>
+                  <button type="button" className="file-actions__danger" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onPurge(file); }}><Trash2 size={14} /> Delete permanently</button>
+                </>
               ) : (
                 <>
                   <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onRename(file); }}><Pencil size={14} /> Rename</button>
@@ -876,6 +882,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const token = session.access_token;
+
   const isTrash = page === "trash";
 
   function openDownloads(platform: DownloadPlatform = detectDownloadPlatform()) {
@@ -895,6 +902,52 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 5500);
   }, []);
 
+  // Backfill existing documents while the signed-in workspace is open.
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        let cursor: string | undefined;
+        let indexed = 0;
+        let failed = 0;
+        do {
+          const page = await listFiles(token, { cursor, limit: 50, signal: controller.signal });
+          for (const file of page.items) {
+            if (controller.signal.aborted) return;
+            if (!isIndexable(file) || (file.indexed_at && file.embedding_model && file.embedding_model !== "local:lexical-v1" && file.embedding_model !== "legacy:untracked")) continue;
+            if (indexed === 0 && failed === 0) notify("info", "Preparing documents for search in the background.");
+            try {
+              const url = await signedFileUrl(file);
+              const response = await fetch(url, { signal: controller.signal });
+              if (!response.ok) throw new Error("Could not download the document.");
+              const blob = await response.blob();
+              const { extractDocumentPages } = await import("./lib/documentText");
+              const pages = await extractDocumentPages(new File([blob], file.name, { type: file.mime_type }));
+              if (!pages.length || controller.signal.aborted) continue;
+              await indexFile(token, file.id, pages);
+              indexed += 1;
+              if (!controller.signal.aborted) {
+                setFiles((current) => current.map((item) => item.id === file.id
+                  ? { ...item, indexed_at: new Date().toISOString() } : item));
+              }
+            } catch (error) {
+              if (!controller.signal.aborted) {
+                failed += 1;
+                console.warn("Background document indexing failed", error);
+              }
+            }
+          }
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor && !controller.signal.aborted);
+        if (!controller.signal.aborted && (indexed || failed)) {
+          notify(failed ? "info" : "success", `Search preparation finished. ${indexed} indexed, ${failed} failed.`);
+        }
+      })().catch((error: unknown) => {
+        if (!controller.signal.aborted) console.warn("Background indexing could not list files", error);
+      });
+    }, 1500);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [token, notify]);
   const refreshFiles = useCallback(async () => {
     const result = await listFiles(token, {
       trash: isTrash,
@@ -1096,7 +1149,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     }
   }
 
-  async function handleFileAction(action: "rename" | "move" | "trash" | "restore" | "share" | "preview" | "inspect", file: FileRecord) {
+  async function handleFileAction(action: "rename" | "move" | "trash" | "restore" | "purge" | "share" | "preview" | "inspect", file: FileRecord) {
     if (action === "rename" || action === "move" || action === "share") {
       openDialog(action, file);
       return;
@@ -1111,6 +1164,19 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       setSummaryMode("short");
       setSummaryError("");
       setCategorySuggestion(null);
+      return;
+    }
+    if (action === "purge") {
+      if (!window.confirm(`Permanently delete “${file.name}”? This cannot be undone.`)) return;
+      try {
+        await purgeFile(token, file.id);
+        notify("success", "File permanently deleted.");
+        await writeLog("permanent_delete", file.id);
+        await refreshFiles();
+        await refreshOverview();
+      } catch (error) {
+        notify("error", messageOf(error, "The file could not be permanently deleted."));
+      }
       return;
     }
     if (action === "trash") {
@@ -1211,7 +1277,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           : "This document contains no text to index.");
       }
       const result = await indexFile(token, file.id, pages);
-      notify("success", result.cached ? "Document text is already indexed for this version." : "Document text indexed for AI search.");
+      notify("success", result.cached ? "Document text is already indexed for this version." : result.mode === "keyword" ? "Document text indexed for keyword search." : "Document text indexed for AI search.");
       await refreshFiles();
     } catch (error) {
       notify("error", messageOf(error, "Document indexing failed."));
@@ -1272,8 +1338,8 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               const { extractDocumentPages } = await import("./lib/documentText");
               const pages = await extractDocumentPages(file);
               if (pages.length) {
-                await indexFile(token, created.file.id, pages);
-                updateUpload({ message: "Stored and indexed for AI." });
+                const result = await indexFile(token, created.file.id, pages);
+                updateUpload({ message: result.mode === "keyword" ? "Stored and indexed for keyword search." : "Stored and indexed for AI." });
               } else {
                 updateUpload({ message: "Stored. No selectable text found; scanned PDFs need OCR." });
               }
@@ -1354,6 +1420,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     onShare: (file: FileRecord) => void handleFileAction("share", file),
     onTrash: (file: FileRecord) => void handleFileAction("trash", file),
     onRestore: (file: FileRecord) => void handleFileAction("restore", file),
+    onPurge: (file: FileRecord) => void handleFileAction("purge", file),
     onDownload: (file: FileRecord) => void downloadFile(file),
   };
 

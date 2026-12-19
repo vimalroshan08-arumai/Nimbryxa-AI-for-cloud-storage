@@ -92,11 +92,17 @@ AI inference failures and quota/rate-limit errors are surfaced to the caller. Se
 
 Nimbryxa Support uses the same chat model through a separate `/api/support` endpoint. It receives only the support question and selected language; it does not authenticate, query storage, retrieve document chunks, or receive private file contents. Requests are limited to 10 per IP per configured API rate-limit window (60 seconds by default), in addition to the shared API limiter. When AI is unavailable, the support panel offers built-in English and Tamil help topics. No customer support contact channel is configured, so the UI does not show a contact link.
 
+### Document search
+
+Uploads with selectable PDF, TXT, or DOCX text are indexed automatically. Existing files are prepared in the background while the signed-in workspace is open. If Workers AI embeddings are unavailable, the Worker stores a separately labelled local lexical index for keyword search. If chat generation is unavailable, Ask My Files can show matching excerpts with sources. Scanned PDFs and images require OCR, which is not included.
+
+Trash offers restoration and permanent deletion with confirmation. Permanent deletion removes the storage object and its database record, including related chunks and share links.
+
 ### Embedding migration and re-indexing
 
 Apply `20261219132500_workers_ai_embedding_versions.sql` manually. It adds the model and generation to file/chunk metadata. Existing vectors remain in the database with an untracked legacy marker; they are not mixed with Workers AI vectors or returned by semantic search. Keyword search continues to work for those documents.
 
-After applying the migration, sign in, open each indexed PDF or TXT file, and choose **Re-index text**. A new vector generation becomes active only after every chunk is stored, so a failed re-index leaves the previous generation intact. Old generations are removed after activation. Do not change `AI_EMBED_MODEL` to a different embedding model without planning to re-index each desired file; equal vector dimensions do not make different model spaces compatible. Migrations are manual; do not apply them automatically to production.
+After applying the migration, sign in to automatically prepare existing PDF, TXT, and DOCX files for search while the workspace is open. You can also open a file and choose **Re-index text**. A new vector generation becomes active only after every chunk is stored, so a failed re-index leaves the previous generation intact. Old generations are removed after activation. Do not change `AI_EMBED_MODEL` to a different embedding model without planning to re-index each desired file; equal vector dimensions do not make different model spaces compatible. Migrations are manual; do not apply them automatically to production.
 
 ## Optional Upstash rate limiting
 

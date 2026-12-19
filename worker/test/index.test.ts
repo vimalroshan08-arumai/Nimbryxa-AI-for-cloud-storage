@@ -217,7 +217,10 @@ describe("Worker API", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ results: [], semantic: false });
-    expect(calledRpcs).toEqual(["/rest/v1/rpc/keyword_search_documents"]);
+    expect(calledRpcs).toEqual([
+      "/rest/v1/rpc/keyword_search_documents",
+      "/rest/v1/rpc/keyword_search_documents",
+    ]);
   });
 
   it("reuses embeddings already generated for the active file hash and model", async () => {
@@ -462,7 +465,7 @@ describe("Worker API", () => {
     });
   });
 
-  it("surfaces quota failures instead of inventing a chat response", async () => {
+  it("returns real excerpts when the chat quota is exhausted", async () => {
     const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {
       if ("text" in inputs) return { shape: [1, 1024], data: [Array(1024).fill(0.1)] };
       throw new Error("daily quota exceeded");
@@ -493,9 +496,10 @@ describe("Worker API", () => {
       { ...authEnv, AI: mockAI(run) },
     );
 
-    expect(response.status).toBe(429);
-    await expect(response.json()).resolves.toEqual({
-      error: "Workers AI quota or rate limit was reached. Try again later or check your Cloudflare plan.",
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      answer: expect.stringContaining("Project results"),
+      sources: [{ index: 1, file_id: fileId, file_name: "report.pdf", page_number: null }],
     });
   });
 
@@ -504,5 +508,72 @@ describe("Worker API", () => {
     const env = { RATE_LIMIT_MAX: "1", RATE_LIMIT_WINDOW_SECONDS: "60" };
     expect((await app.request("/api/health", { headers }, env)).status).toBe(200);
     expect((await app.request("/api/health", { headers }, env)).status).toBe(429);
+  });
+});
+
+describe("Document fallback and Trash", () => {
+  const file = {
+    id: fileId, user_id: userId, name: "report.txt",
+    storage_path: `${userId}/${fileId}/report.txt`,
+    sha256: "b".repeat(64), deleted_at: null,
+    embedding_model: null, embedding_version: null,
+  };
+  const headers = { Authorization: "Bearer valid-session", "Content-Type": "application/json" };
+
+  it("indexes readable text for keyword search when Workers AI is unavailable", async () => {
+    let chunk: Record<string, unknown> | undefined;
+    let update: Record<string, unknown> | undefined;
+    stubSupabaseFetch((url, init) => {
+      if (url.pathname === "/rest/v1/files" && !init?.method) return Response.json([file]);
+      if (url.pathname === "/rest/v1/document_chunks" && init?.method === "POST") {
+        chunk = (JSON.parse(String(init.body)) as Array<Record<string, unknown>>)[0];
+        return Response.json({});
+      }
+      if (url.pathname === "/rest/v1/files" && init?.method === "PATCH") {
+        update = JSON.parse(String(init.body)) as Record<string, unknown>;
+      }
+      return new Response(null, { status: 204 });
+    });
+    const response = await app.request(`/api/files/${fileId}/index`, {
+      method: "POST", headers, body: JSON.stringify({ pages: [{ text: "Project budget is 500", page: null }] }),
+    }, authEnv);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ indexed: 1, mode: "keyword" });
+    expect(chunk).toMatchObject({ content: "Project budget is 500", embedding_model: "local:lexical-v1" });
+    expect(chunk?.embedding).toHaveLength(1024);
+    expect(update).toMatchObject({ embedding_model: "local:lexical-v1" });
+  });
+
+  it("only purges an owned file already in Trash", async () => {
+    const calls: string[] = [];
+    stubSupabaseFetch((url, init) => {
+      calls.push(url.pathname);
+      if (url.pathname === "/rest/v1/files" && !init?.method) return Response.json([file]);
+      return Response.json([]);
+    });
+    const response = await app.request(`/api/files/${fileId}/purge`, { method: "POST", headers }, {
+      ...authEnv, SUPABASE_SERVICE_ROLE_KEY: "test-server-key",
+    });
+    expect(response.status).toBe(409);
+    expect(calls).toEqual(["/rest/v1/files"]);
+  });
+
+  it("removes the storage object before deleting trashed metadata", async () => {
+    const calls: string[] = [];
+    stubSupabaseFetch((url, init) => {
+      calls.push(url.pathname + ":" + (init?.method ?? "GET"));
+      if (!init?.method) return Response.json([{ ...file, deleted_at: "2026-01-01T00:00:00Z" }]);
+      if (url.pathname.startsWith("/storage/")) {
+        expect(JSON.parse(String(init.body))).toEqual({ prefixes: [file.storage_path] });
+        return Response.json([{ name: file.storage_path }]);
+      }
+      expect(url.searchParams.get("deleted_at")).toBe("not.is.null");
+      return Response.json([{ id: fileId }]);
+    });
+    const response = await app.request(`/api/files/${fileId}/purge`, { method: "POST", headers }, {
+      ...authEnv, SUPABASE_SERVICE_ROLE_KEY: "test-server-key",
+    });
+    expect(response.status).toBe(200);
+    expect(calls).toEqual(["/rest/v1/files:GET", "/storage/v1/object/nimbryxa-files:DELETE", "/rest/v1/files:DELETE"]);
   });
 });

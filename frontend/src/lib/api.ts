@@ -31,6 +31,7 @@ export interface FileRecord {
   updated_at: string;
   deleted_at: string | null;
   indexed_at: string | null;
+  embedding_model?: string | null;
   summary_short: string | null;
   summary_detailed: string | null;
   summary_language: string | null;
@@ -260,6 +261,10 @@ export function trashFile(token: string, id: string): Promise<{ file: FileRecord
   return requestJson(`/api/files/${id}`, token, { method: "DELETE" });
 }
 
+export function purgeFile(token: string, id: string): Promise<{ deleted: boolean }> {
+  return requestJson(`/api/files/${id}/purge`, token, { method: "POST" });
+}
+
 export function restoreFile(token: string, id: string): Promise<{ file: FileRecord }> {
   return requestJson(`/api/files/${id}/restore`, token, { method: "POST" });
 }
@@ -292,7 +297,7 @@ export function indexFile(
   token: string,
   id: string,
   pages: Array<{ text: string; page: number | null }>,
-): Promise<{ indexed: number; cached: boolean }> {
+): Promise<{ indexed: number; cached: boolean; mode?: "keyword" }> {
   return requestJson(`/api/files/${id}/index`, token, {
     method: "POST",
     body: JSON.stringify({ pages }),
