@@ -13,6 +13,7 @@ coverage/
 *.local
 frontend/.vite/
 worker/.wrangler/
+supabase/.temp/
 
 # Public browser configuration for production builds
 !frontend/.env.production
