@@ -39,6 +39,9 @@ import {
   Pencil,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
+import PublicHome from "./components/PublicHome";
+import FloatingAssistant from "./components/FloatingAssistant";
+import DownloadDialog, { detectDownloadPlatform, type DownloadPlatform } from "./components/DownloadDialog";
 import {
   checkDuplicate,
   createFileRecord,
@@ -277,6 +280,8 @@ function DialogFrame({ title, onClose, children, className = "" }: {
 
 function AuthScreen({
   recovery,
+  initialMode,
+  returnAssistantOnAuth,
   verificationNotice,
   verificationError,
   verificationEmail: initialVerificationEmail,
@@ -285,6 +290,8 @@ function AuthScreen({
   onSignupFinish,
 }: {
   recovery: boolean;
+  initialMode: "login" | "register";
+  returnAssistantOnAuth: boolean;
   verificationNotice: string;
   verificationError: string;
   verificationEmail: string;
@@ -292,7 +299,7 @@ function AuthScreen({
   onSignupStart: () => void;
   onSignupFinish: () => void;
 }) {
-  const [mode, setMode] = useState<"login" | "register" | "reset" | "verify">(recovery ? "reset" : "login");
+  const [mode, setMode] = useState<"login" | "register" | "reset" | "verify">(recovery ? "reset" : initialMode);
   const [email, setEmail] = useState(initialVerificationEmail);
   const [verificationEmail, setVerificationEmail] = useState(initialVerificationEmail);
   const [password, setPassword] = useState("");
@@ -303,6 +310,7 @@ function AuthScreen({
   const [notice, setNotice] = useState(verificationNotice);
   const submitInProgress = useRef(false);
   const resendInProgress = useRef(false);
+  const emailRedirectTo = `${window.location.origin}/auth/callback${returnAssistantOnAuth ? "?assistant=1" : ""}`;
 
   useEffect(() => {
     if (recovery) setMode("reset");
@@ -328,7 +336,7 @@ function AuthScreen({
       const { error: resendError } = await supabase.auth.resend({
         type: "signup",
         email: verificationEmail,
-        options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+        options: { emailRedirectTo },
       });
       if (resendError) throw resendError;
       setResendCooldown(60);
@@ -372,7 +380,7 @@ function AuthScreen({
         const { data, error: signUpError } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+          options: { emailRedirectTo },
         });
         if (signUpError) throw signUpError;
         if (data.session) {
@@ -522,7 +530,7 @@ function SetupScreen() {
   );
 }
 
-function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, trashCount, userEmail, onSignOut }: {
+function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, trashCount, userEmail, onSignOut, onDownload }: {
   page: PageId;
   setPage: (page: PageId) => void;
   open: boolean;
@@ -533,6 +541,7 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
   trashCount: number | null;
   userEmail: string;
   onSignOut: () => void;
+  onDownload: () => void;
 }) {
   const initials = userEmail.slice(0, 1).toUpperCase() || "U";
   const sidebarRef = useRef<HTMLElement>(null);
@@ -634,13 +643,24 @@ function Sidebar({ page, setPage, open, onClose, theme, toggleTheme, usage, tras
           <button className={`nav-link ${page === "settings" ? "nav-link--active" : ""}`} type="button" aria-current={page === "settings" ? "page" : undefined} onClick={() => { setPage("settings"); onClose(); }}>
             <Settings size={17} aria-hidden="true" /><span>Settings</span>
           </button>
-          <div className="sidebar-account">
-            <span className="account-avatar" aria-hidden="true">{initials}</span>
-            <span className="sidebar-account__email" title={userEmail}>{userEmail}</span>
-            <button className="icon-button" type="button" onClick={onSignOut} aria-label="Sign out">
-              <LogOut size={16} aria-hidden="true" />
-            </button>
-          </div>
+          <details className="sidebar-profile">
+            <summary className="sidebar-account" aria-label="Open profile menu">
+              <span className="account-avatar" aria-hidden="true">{initials}</span>
+              <span className="sidebar-account__email" title={userEmail}>{userEmail}</span>
+              <ChevronDown size={15} aria-hidden="true" />
+            </summary>
+            <div className="sidebar-profile__menu">
+              <button type="button" onClick={() => { onDownload(); onClose(); }}>
+                <Download size={15} aria-hidden="true" /><span>Download Nimbryxa AI</span>
+              </button>
+              <button type="button" onClick={() => { setPage("settings"); onClose(); }}>
+                <Settings size={15} aria-hidden="true" /><span>Settings</span>
+              </button>
+              <button type="button" onClick={onSignOut}>
+                <LogOut size={15} aria-hidden="true" /><span>Sign out</span>
+              </button>
+            </div>
+          </details>
         </div>
       </aside>
     </>
@@ -730,8 +750,9 @@ function UploadQueue({ uploads }: { uploads: UploadItem[] }) {
   );
 }
 
-function AccountWorkspace({ session }: {
+function AccountWorkspace({ session, initialAssistantOpen = false }: {
   session: Session;
+  initialAssistantOpen?: boolean;
 }) {
   const [page, setPage] = useState<PageId>("dashboard");
   const [theme, setTheme] = useState<"dark" | "light">(() => {
@@ -779,11 +800,18 @@ function AccountWorkspace({ session }: {
   const [indexBusy, setIndexBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [downloadPlatform, setDownloadPlatform] = useState<DownloadPlatform>(detectDownloadPlatform);
   const uploadInput = useRef<HTMLInputElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
 
   const token = session.access_token;
   const isTrash = page === "trash";
+
+  function openDownloads(platform: DownloadPlatform = detectDownloadPlatform()) {
+    setDownloadPlatform(platform);
+    setDownloadsOpen(true);
+  }
 
   async function signOut() {
     if (!supabase) return;
@@ -1268,6 +1296,7 @@ function AccountWorkspace({ session }: {
         trashCount={usage?.trash_count ?? null}
         userEmail={session.user.email ?? "Account"}
         onSignOut={() => void signOut()}
+        onDownload={() => openDownloads()}
       />
       <div className="workspace">
         <header className="topbar">
@@ -1533,6 +1562,15 @@ function AccountWorkspace({ session }: {
                 <div className="section-heading"><div><h2>Account</h2><p>Signed in securely with Supabase Auth.</p></div></div>
                 <div className="settings-line"><div><strong>{session.user.email}</strong><small>User ID · <code>{session.user.id}</code></small></div><button className="button button--secondary" type="button" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div>
               </section>
+              <section className="section-block settings-section">
+                <div className="section-heading"><div><h2>App Downloads</h2><p>Check published installers or install the web app.</p></div><Download size={17} aria-hidden="true" /></div>
+                <div className="settings-line">
+                  <div><strong>Download Nimbryxa AI</strong><small>Windows, macOS, Android, iPhone / iPad, Linux, and browser install.</small></div>
+                  <button className="button button--secondary" type="button" onClick={() => openDownloads()}>
+                    <Download size={15} aria-hidden="true" /> View downloads
+                  </button>
+                </div>
+              </section>
             </div>
           )}
         </main>
@@ -1647,6 +1685,8 @@ function AccountWorkspace({ session }: {
           </div>
         </DialogFrame>
       )}
+      <FloatingAssistant token={token} initiallyOpen={initialAssistantOpen} />
+      <DownloadDialog open={downloadsOpen} initialPlatform={downloadPlatform} onClose={() => setDownloadsOpen(false)} />
     </div>
   );
 }
@@ -1686,6 +1726,14 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [recovery, setRecovery] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "register" | null>(() => {
+    if (window.location.pathname === "/auth/callback") return "login";
+    const requestedMode = new URLSearchParams(window.location.search).get("auth");
+    return requestedMode === "register" || requestedMode === "login" ? requestedMode : null;
+  });
+  const [assistantReturn, setAssistantReturn] = useState(
+    () => new URLSearchParams(window.location.search).get("assistant") === "1",
+  );
   const [verificationNotice, setVerificationNotice] = useState("");
   const [verificationError, setVerificationError] = useState("");
   const [verificationEmail, setVerificationEmail] = useState("");
@@ -1695,6 +1743,14 @@ export default function App() {
     return match ? decodeURIComponent(match[1]) : null;
   }, []);
   const isVerificationCallback = useRef(window.location.pathname === "/auth/callback");
+
+  function openAuthScreen(mode: "login" | "register", returnToAssistant = false) {
+    setAuthMode(mode);
+    setAssistantReturn(returnToAssistant);
+    const params = new URLSearchParams({ auth: mode });
+    if (returnToAssistant) params.set("assistant", "1");
+    window.history.replaceState(window.history.state, "", `/?${params.toString()}`);
+  }
 
   useEffect(() => {
     if (!supabase) {
@@ -1719,6 +1775,7 @@ export default function App() {
       if (!active) return;
       setSession(null);
       setRecovery(false);
+      setAuthMode("login");
       if (isVerified) {
         setVerificationEmail(email);
         setVerificationNotice("Email verified successfully. Please sign in.");
@@ -1742,7 +1799,16 @@ export default function App() {
       if (signupInProgress.current && nextSession) return;
       setSession(nextSession);
       if (event === "PASSWORD_RECOVERY") setRecovery(true);
-      if (event === "SIGNED_OUT") setRecovery(false);
+      if (event === "SIGNED_IN") {
+        setAuthMode(null);
+        window.history.replaceState(window.history.state, "", "/");
+      }
+      if (event === "SIGNED_OUT") {
+        setRecovery(false);
+        setAuthMode(null);
+        setAssistantReturn(false);
+        window.history.replaceState(window.history.state, "", "/");
+      }
       setAuthReady(true);
     });
 
@@ -1766,6 +1832,10 @@ export default function App() {
         if (!active) return;
         if (error) console.error("Could not restore Supabase session.", error);
         setSession(data.session);
+        if (data.session) {
+          setAuthMode(null);
+          window.history.replaceState(window.history.state, "", "/");
+        }
         setAuthReady(true);
       });
     }
@@ -1777,12 +1847,21 @@ export default function App() {
   }, []);
 
   if (shareToken) return <SharedDownload token={shareToken} />;
-  if (!hasSupabaseConfig) return <SetupScreen />;
   if (isVerificationCallback.current && !authReady) return <main className="auth-loading"><LoadingMark label="Verifying your email…" /></main>;
   if (!authReady) return <main className="auth-loading"><LoadingMark label="Connecting to your account…" /></main>;
+  if (!session && !hasSupabaseConfig && authMode) return <SetupScreen />;
+  if (!session && !authMode) return (
+    <PublicHome
+      onGetStarted={() => openAuthScreen("register")}
+      onSignIn={() => openAuthScreen("login")}
+      onOpenAssistant={() => openAuthScreen("login", true)}
+    />
+  );
   if (!session) return (
     <AuthScreen
       recovery={recovery}
+      initialMode={authMode ?? "login"}
+      returnAssistantOnAuth={assistantReturn}
       verificationNotice={verificationNotice}
       verificationError={verificationError}
       verificationEmail={verificationEmail}
@@ -1797,6 +1876,8 @@ export default function App() {
   if (recovery) return (
     <AuthScreen
       recovery
+      initialMode="login"
+      returnAssistantOnAuth={assistantReturn}
       verificationNotice={verificationNotice}
       verificationError={verificationError}
       verificationEmail={verificationEmail}
@@ -1808,5 +1889,5 @@ export default function App() {
       }}
     />
   );
-  return <AccountWorkspace session={session} />;
+  return <AccountWorkspace session={session} initialAssistantOpen={assistantReturn} />;
 }

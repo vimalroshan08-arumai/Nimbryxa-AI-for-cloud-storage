@@ -1,0 +1,237 @@
+.download-scrim {
+  z-index: 110;
+}
+
+.download-dialog.dialog-panel {
+  display: grid;
+  width: min(840px, 100%);
+  max-height: min(90vh, 820px);
+  gap: 18px;
+  padding: 23px;
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.download-dialog__header,
+.download-dialog__detail-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.download-dialog__header {
+  align-items: center;
+}
+
+.download-dialog__header h2,
+.download-dialog__detail-heading h3 {
+  margin: 0;
+  color: var(--text-strong);
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
+}
+
+.download-dialog__header h2 {
+  font-size: 30px;
+}
+
+.download-dialog__eyebrow {
+  margin: 0 0 4px;
+  color: var(--amber-highlight);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10px;
+}
+
+.download-dialog__intro {
+  max-width: 66ch;
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: 13px;
+}
+
+.download-dialog__platforms {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.download-platform {
+  display: flex;
+  min-width: 0;
+  min-height: 67px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.download-platform:hover {
+  border-color: color-mix(in srgb, var(--amber) 55%, var(--line));
+}
+
+.download-platform.is-selected {
+  border-color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 8%, var(--surface-raised));
+}
+
+.download-platform__icon {
+  display: grid;
+  width: 35px;
+  height: 35px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--amber-highlight);
+}
+
+.download-platform__copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.download-platform__copy strong {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.download-platform__copy small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.download-platform__badge {
+  margin-left: auto;
+  color: var(--amber-highlight);
+  font-size: 9px;
+  text-align: right;
+}
+
+.download-dialog__detail {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.download-dialog__detail-heading {
+  align-items: center;
+}
+
+.download-dialog__detail-heading h3 {
+  font-size: 22px;
+}
+
+.download-dialog__version {
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.download-dialog__availability {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  color: var(--muted-strong);
+  font-size: 12px;
+}
+
+.download-dialog__availability > p {
+  margin: 0;
+  line-height: 1.65;
+}
+
+.download-dialog__status {
+  color: var(--muted-strong);
+}
+
+.download-dialog__coming-soon {
+  color: var(--amber-highlight);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.download-dialog__error {
+  color: var(--red);
+}
+
+.download-dialog__download {
+  min-height: 42px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.download-dialog__meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.download-dialog__release-link {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  color: var(--amber-highlight);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.download-dialog__release-link:hover {
+  text-decoration: underline;
+}
+
+.download-dialog__note {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+@media (max-width: 680px) {
+  .download-dialog.dialog-panel {
+    gap: 14px;
+    padding: 18px;
+  }
+
+  .download-dialog__platforms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .download-dialog.dialog-panel {
+    padding: 15px;
+  }
+
+  .download-dialog__platforms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .download-platform {
+    min-height: 57px;
+  }
+
+  .download-platform__badge {
+    font-size: 8px;
+  }
+}

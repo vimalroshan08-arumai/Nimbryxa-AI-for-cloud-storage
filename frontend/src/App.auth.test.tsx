@@ -68,7 +68,16 @@ const createdSession = {
 
 async function openSignIn() {
   render(<App />);
+  await screen.findByRole("heading", { name: /Your Files/ });
+  await userEvent.setup().click(screen.getAllByRole("button", { name: "Sign In" })[0]);
   await screen.findByRole("heading", { name: "Welcome back" });
+}
+
+async function openRegistration() {
+  render(<App />);
+  await screen.findByRole("heading", { name: /Your Files/ });
+  await userEvent.setup().click(screen.getAllByRole("button", { name: "Get Started Free" })[0]);
+  await screen.findByRole("heading", { name: "Create your account" });
 }
 
 async function createAccount(user: ReturnType<typeof userEvent.setup>) {
@@ -103,10 +112,60 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
 });
 
 describe("Supabase email verification authentication", () => {
+  it("shows the public homepage first and routes its primary actions", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: /Your Files/ })).toBeVisible();
+    expect(screen.getByText("Product preview")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open Ask My Files assistant" })).not.toBeInTheDocument();
+
+    await user.click(screen.getAllByRole("button", { name: "Get Started Free" })[0]);
+    expect(await screen.findByRole("heading", { name: "Create your account" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open Ask My Files assistant" })).not.toBeInTheDocument();
+  });
+
+  it("opens the floating assistant after sign-in from the public assistant CTA", async () => {
+    const user = userEvent.setup();
+    authMocks.signInWithPassword.mockImplementation(async () => {
+      authMocks.callback?.("SIGNED_IN", createdSession);
+      return { data: { user: createdSession.user, session: createdSession }, error: null };
+    });
+
+    render(<App />);
+    await screen.findByRole("heading", { name: /Your Files/ });
+    await user.click(screen.getByRole("button", { name: "Open AI Assistant" }));
+
+    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeVisible();
+    expect(new URLSearchParams(window.location.search).get("assistant")).toBe("1");
+    expect(screen.queryByRole("button", { name: "Open Ask My Files assistant" })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Email address"), "person@example.com");
+    await user.type(screen.getByLabelText(/Password/), "password123");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByLabelText("Ask a question")).toBeVisible();
+    expect(screen.getByLabelText("Floating Ask My Files assistant")).toBeVisible();
+  });
+
+  it("only offers native files from a published release", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 404, ok: false }));
+    render(<App />);
+
+    await screen.findByRole("heading", { name: /Your Files/ });
+    await user.click(screen.getAllByText("Download App")[0]);
+    await user.click(screen.getByRole("button", { name: /Download for Windows/ }));
+
+    expect(await screen.findByText("Coming soon")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Download .*\.exe/i })).not.toBeInTheDocument();
+  });
+
   it("sends one signup request, shows the email, and keeps sign-in closed", async () => {
     const user = userEvent.setup();
     authMocks.signUp.mockImplementation(async () => {
@@ -176,10 +235,8 @@ describe("Supabase email verification authentication", () => {
   });
 
   it("resends only after the cooldown and honors a longer server rate limit", async () => {
+    await openRegistration();
     vi.useFakeTimers();
-    render(<App />);
-    await act(async () => { await Promise.resolve(); });
-    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
     fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
     fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     await act(async () => {
@@ -328,4 +385,28 @@ describe("Supabase email verification authentication", () => {
     expect(authMocks.signInWithPassword).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("heading", { name: "Your files" })).toBeVisible();
   });
+
+  it("opens the same real-release download dialog from profile and Settings", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 404, ok: false }));
+    authMocks.signInWithPassword.mockImplementation(async () => {
+      authMocks.callback?.("SIGNED_IN", createdSession);
+      return { data: { user: createdSession.user, session: createdSession }, error: null };
+    });
+
+    await openSignIn();
+    await user.type(screen.getByLabelText("Email address"), "person@example.com");
+    await user.type(screen.getByLabelText(/Password/), "password123");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("heading", { name: "Your files" });
+
+    await user.click(screen.getByRole("button", { name: "Download Nimbryxa AI" }));
+    expect(await screen.findByRole("dialog", { name: "Download Nimbryxa AI" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Close downloads" }));
+
+    await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+    expect(await screen.findByRole("heading", { name: "App Downloads" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "View downloads" }));
+    expect(await screen.findByRole("dialog", { name: "Download Nimbryxa AI" })).toBeVisible();
+  }, 15_000);
 });

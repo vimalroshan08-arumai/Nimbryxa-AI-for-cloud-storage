@@ -6,6 +6,9 @@
     "frontend",
     "worker"
   ],
+  "overrides": {
+    "tar": "^8.1.10"
+  },
   "scripts": {
     "dev": "concurrently -k -n worker,frontend -c cyan,green \"npm:dev:worker\" \"npm:dev:frontend\"",
     "dev:worker": "npm run dev --workspace worker",

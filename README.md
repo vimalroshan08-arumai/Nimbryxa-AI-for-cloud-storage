@@ -98,6 +98,60 @@ After applying the migration, sign in, open each indexed PDF or TXT file, and ch
 
 Create an Upstash Redis database and copy its REST URL and token into `worker/.dev.vars` as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Leave both empty to use the Worker’s local in-memory rate limiter. Configure both or neither; the Worker rejects a partial configuration. In deployment, store the token as a Wrangler secret and configure the REST URL as a Worker variable or secret.
 
+## App downloads and native build preparation
+
+The public download menu and dashboard **App Downloads** section read the latest public GitHub release and link only to validated installer assets. No native release is currently published, so Android, Windows, macOS, iPhone/iPad, and Linux correctly show **Coming soon** until real artifacts or store listings exist. Do not upload signing keys or service-role credentials to a release. The native app identifier `com.nimbryxa.ai` is a scaffold value; confirm that identifier is available and appropriate before publishing.
+
+The web app is also a PWA. In production, `frontend/public/sw.js` caches only the manifest, favicon, and public app icons. It does not cache the app shell, API responses, authentication callbacks, shared downloads, or private files. On iPhone/iPad, use Safari's **Share → Add to Home Screen** when available.
+
+Capacitor is configured for Android and iOS in `frontend/capacitor.config.ts`. Tauri is scaffolded for Windows, macOS, and Linux in `frontend/src-tauri/`; native icons are generated from the existing Nimbryxa app icon. These are build preparations, not released or signed apps.
+
+### Before building a native app
+
+Native clients must use a deployed Worker API. Set the public API origin at build time (it is not a secret):
+
+```powershell
+$env:VITE_API_BASE_URL = "https://<your-worker-or-app-domain>"
+```
+
+Add the deployed native WebView origins to the Worker `CORS_ORIGINS` variable. Configure and test Supabase email-verification return links for each native platform before distributing: the current callback is based on the running app origin, and the generated shells do not yet register or verify universal/app links or deep-link callbacks. Do not distribute native builds until verification returns to the correct app and successful sign-in, storage requests, and AI requests work from that app.
+
+### Android
+
+Install [Android Studio](https://developer.android.com/studio), a supported Android SDK, and the JDK version required by the generated Gradle project. See the [Capacitor environment setup](https://capacitorjs.com/docs/getting-started/environment-setup). From the repository root:
+
+```powershell
+npm run cap:add:android --workspace frontend
+npm run cap:sync --workspace frontend
+```
+
+Open `frontend/android` in Android Studio, test the verification/deep-link flow on a device, then generate a signed APK for direct testing or a signed AAB for Google Play. Protect the upload keystore and passwords outside the repository. Google Play distribution also requires a Play Console listing and app-signing configuration.
+
+### iPhone and iPad
+
+Capacitor iOS builds require macOS, Xcode, and Apple signing credentials. See the [Capacitor environment setup](https://capacitorjs.com/docs/getting-started/environment-setup). On a Mac, add/sync the platform:
+
+```sh
+npm run cap:add:ios --workspace frontend
+npm run cap:sync --workspace frontend
+```
+
+Open `frontend/ios` in Xcode, configure the verified app/universal-link callback and bundle signing, then archive for TestFlight or the App Store. iOS builds and signing cannot be completed on Windows.
+
+### Windows, macOS, and Linux desktop
+
+Tauri requires Rust and host-specific build tools; follow the official [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for Windows, macOS, or Linux. In PowerShell, with `VITE_API_BASE_URL` set as above:
+
+```powershell
+npm run tauri:build --workspace frontend
+```
+
+Build on each target operating system. Tauri produces Windows MSI/NSIS installers, macOS DMG packages, and Linux DEB/AppImage packages as supported by that host's toolchain. Windows distribution needs a code-signing certificate for trusted installers; macOS distribution needs Developer ID signing and notarization. Linux packages should be tested on their target distributions. Keep certificates and signing credentials out of Git and out of client-side `VITE_*` variables.
+
+If the Worker uses a custom domain rather than `*.workers.dev`, add that exact origin to `connect-src` in `frontend/src-tauri/tauri.conf.json` as well as `CORS_ORIGINS` in the Worker deployment.
+
+To publish downloads, attach the signed artifacts to a public GitHub release in this repository. The download UI discovers those files at runtime, shows the release version and size when available, and never constructs a fabricated installer URL. No store URLs are configured until official listings exist.
+
 ## Deploying the Worker
 
 Authenticate Wrangler:
