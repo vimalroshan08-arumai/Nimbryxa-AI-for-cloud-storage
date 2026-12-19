@@ -1280,7 +1280,9 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       }
       const result = await indexFile(token, file.id, pages);
       notify("success", result.cached ? "Document text is already indexed for this version." : result.mode === "keyword" ? "Document text indexed for keyword search." : "Document text indexed for AI search.");
-      await refreshFiles();
+      const refreshed = await refreshFiles();
+      const updatedFile = refreshed.items.find((item) => item.id === file.id);
+      if (updatedFile) setInspectedFile(updatedFile);
     } catch (error) {
       notify("error", messageOf(error, "Document indexing failed."));
     } finally {

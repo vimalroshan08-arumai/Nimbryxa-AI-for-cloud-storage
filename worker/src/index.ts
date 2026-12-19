@@ -271,8 +271,15 @@ async function dbRequest<T>(
     if (response.status === 409) throw new ApiError(409, "That record conflicts with existing data.");
     throw new ApiError(response.status >= 500 ? 502 : 400, "The database rejected the request.");
   }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  if (response.status === 204 || response.status === 205) return undefined as T;
+  const body = await response.text();
+  if (!body.trim()) return undefined as T;
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    console.error("Supabase Data API returned an invalid JSON response.", response.status);
+    throw new ApiError(502, "Supabase returned an invalid database response.");
+  }
 }
 
 async function rpc<T>(c: Context<AppEnv>, name: string, args: Record<string, unknown>): Promise<T> {
