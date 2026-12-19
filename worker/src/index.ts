@@ -1,3 +1,4 @@
+import { ALLOWED_FILE_TYPES } from "../../shared/fileFormats";
 import { Hono, type Context } from "hono";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
@@ -86,15 +87,7 @@ const SUPPORT_KNOWLEDGE = `Nimbryxa AI product guidance:
 - Files remain stored if AI processing is unavailable.
 - Install the web app with the browser's install option when available. On iPhone or iPad, use Safari Share > Add to Home Screen. Native downloads are available only when a real release is published; otherwise the download menu says Coming soon.
 - No customer support email or phone channel is configured.`;
-const ALLOWED_FILE_TYPES = new Set([
-  "application/pdf",
-  "text/plain",
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-]);
+
 
 class ApiError extends Error {
   constructor(

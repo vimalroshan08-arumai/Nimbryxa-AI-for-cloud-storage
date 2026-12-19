@@ -1,3 +1,4 @@
+import { isTextFormat } from "../../../shared/fileFormats";
 import { useEffect, useState } from "react";
 import { Download, ExternalLink, LoaderCircle, X } from "lucide-react";
 import { signedFileUrl, type FileRecord } from "../lib/api";
@@ -20,7 +21,7 @@ export default function FilePreview({ file, onClose }: Props) {
         const signedUrl = await signedFileUrl(file);
         if (!active) return;
         setUrl(signedUrl);
-        if (file.mime_type === "text/plain") {
+        if (isTextFormat(file.mime_type)) {
           const response = await fetch(signedUrl);
           if (!response.ok) throw new Error("The text file could not be opened.");
           const content = await response.text();
@@ -38,9 +39,9 @@ export default function FilePreview({ file, onClose }: Props) {
     };
   }, [file]);
 
-  const isImage = file.mime_type.startsWith("image/");
+  const isImage = file.mime_type.startsWith("image/") && file.mime_type !== "image/tiff";
   const isPdf = file.mime_type === "application/pdf";
-  const isText = file.mime_type === "text/plain";
+  const isText = isTextFormat(file.mime_type);
 
   return (
     <div className="preview-shell">

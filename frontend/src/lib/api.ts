@@ -458,11 +458,15 @@ export function formatBytes(bytes: number): string {
 }
 
 export function fileTypeLabel(mimeType: string): string {
-  if (mimeType === "application/pdf") return "PDF";
-  if (mimeType === "text/plain") return "TEXT";
-  if (mimeType.startsWith("image/")) return "IMAGE";
-  if (mimeType.includes("wordprocessingml")) return "DOCX";
-  return "FILE";
+  const labels: Record<string, string> = {
+    "application/pdf": "PDF", "text/plain": "TEXT", "text/markdown": "MD", "text/csv": "CSV",
+    "application/msword": "DOC", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX",
+    "application/vnd.ms-powerpoint": "PPT", "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PPTX",
+    "application/vnd.ms-excel": "XLS", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX",
+    "image/jpeg": "JPG", "image/png": "PNG", "image/gif": "GIF", "image/webp": "WEBP",
+    "image/bmp": "BMP", "image/avif": "AVIF", "image/tiff": "TIFF",
+  };
+  return labels[mimeType] ?? "FILE";
 }
 
 export async function writeActivity(

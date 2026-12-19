@@ -1,3 +1,4 @@
+import { FILE_ACCEPT, fileMimeType, isTextFormat } from "../../shared/fileFormats";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import {
   Activity,
@@ -173,7 +174,8 @@ function makeHash(buffer: ArrayBuffer) {
 
 function isIndexable(file: FileRecord | File) {
   const mimeType = "type" in file ? file.type : file.mime_type;
-  return mimeType === "application/pdf" || mimeType === "text/plain"
+  return mimeType === "application/pdf" || isTextFormat(mimeType)
+    || mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     || mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 }
 
@@ -1303,11 +1305,13 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         notify("error", `${file.name} exceeds the configured upload limit.`);
         continue;
       }
-      if (!["application/pdf", "text/plain", "image/jpeg", "image/png", "image/webp", "image/gif", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(file.type)) {
+      const mimeType = fileMimeType(file.name, file.type);
+      if (!mimeType) {
         updateUpload({ status: "error", message: "Unsupported file type." });
-        notify("error", `${file.name} is not a supported PDF, text or image file.`);
+        notify("error", `${file.name} is not a supported file type.`);
         continue;
       }
+      const uploadFile = file.type === mimeType ? file : new File([file], file.name, { type: mimeType });
       try {
         updateUpload({ status: "uploading" });
         const sha256 = makeHash(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
@@ -1321,22 +1325,22 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         const storagePath = `${session.user.id}/${crypto.randomUUID()}/${safeFileName(file.name)}`;
         let objectStored = false;
         try {
-          await uploadStorageObject(session, file, storagePath, (progress) => updateUpload({ progress, status: "uploading" }));
+          await uploadStorageObject(session, uploadFile, storagePath, (progress) => updateUpload({ progress, status: "uploading" }));
           objectStored = true;
           const created = await createFileRecord(token, {
             name: file.name,
             storage_path: storagePath,
-            mime_type: file.type || "application/octet-stream",
+            mime_type: mimeType,
             size_bytes: file.size,
             sha256,
             folder_id: folderFilter || null,
           });
           updateUpload({ progress: 100, status: "done", message: "Stored securely." });
           await writeLog("upload", created.file.id, { name: file.name, size_bytes: file.size });
-          if (isIndexable(file)) {
+          if (isIndexable(uploadFile)) {
             try {
               const { extractDocumentPages } = await import("./lib/documentText");
-              const pages = await extractDocumentPages(file);
+              const pages = await extractDocumentPages(uploadFile);
               if (pages.length) {
                 const result = await indexFile(token, created.file.id, pages);
                 updateUpload({ message: result.mode === "keyword" ? "Stored and indexed for keyword search." : "Stored and indexed for AI." });
@@ -1500,7 +1504,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               className="sr-only"
               type="file"
               multiple
-              accept="application/pdf,text/plain,image/jpeg,image/png,image/webp,image/gif"
+              accept={FILE_ACCEPT}
               onChange={(event) => {
                 void handleUploads(event.currentTarget.files);
                 event.currentTarget.value = "";

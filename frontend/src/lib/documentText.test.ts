@@ -14,3 +14,19 @@ describe("Word text extraction", () => {
     await expect(extractDocumentPages(file)).resolves.toEqual([{ text: "Project\nBudget", page: null }]);
   });
 });
+
+describe("Presentation text extraction", () => {
+  it("extracts slides in numeric order", async () => {
+    const bytes = zipSync({
+      "ppt/slides/slide2.xml": strToU8('<s xmlns:a="urn:a"><a:t>Second</a:t></s>'),
+      "ppt/slides/slide1.xml": strToU8('<s xmlns:a="urn:a"><a:t>First</a:t></s>'),
+    });
+    const file = {
+      type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    } as File;
+    await expect(extractDocumentPages(file)).resolves.toEqual([
+      { text: "First", page: 1 }, { text: "Second", page: 2 },
+    ]);
+  });
+});
