@@ -2549,6 +2549,18 @@ h3 {
   text-decoration: underline;
 }
 
+.auth-verification {
+  display: grid;
+  gap: 14px;
+}
+
+.auth-verification__email {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .auth-legal {
   max-width: 390px;
   margin: 42px auto 0;

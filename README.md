@@ -53,7 +53,12 @@ Browser speech is used by default; eSpeak stays on loopback. Do not bake its loc
 ## Supabase setup
 
 1. Create a Supabase project and copy its Project URL and publishable key from the Dashboard's **Connect** dialog or **Project Settings → API Keys**.
-2. In **Authentication → URL Configuration**, allow the local redirect URLs `http://127.0.0.1:5173` and `http://localhost:5173`.
+2. In **Authentication → Providers → Email**, keep **Confirm email** enabled. In **Authentication → URL Configuration**, set the Site URL to the deployed app origin and allow these local redirects:
+   - `http://127.0.0.1:5173`
+   - `http://127.0.0.1:5173/auth/callback`
+   - `http://localhost:5173`
+   - `http://localhost:5173/auth/callback`
+   Add the production origin and its `/auth/callback` path too.
 3. Apply all SQL migrations in `supabase/migrations/` in filename order using the Supabase SQL Editor. This is a manual step; local commands do not change a remote database.
 4. The migration enables RLS on the application tables, creates a private `nimbryxa-files` bucket, and restricts Storage reads and uploads to each authenticated user's folder. Do not make this bucket public.
 5. In `worker/.dev.vars`, set:
@@ -62,7 +67,11 @@ Browser speech is used by default; eSpeak stays on loopback. Do not bake its loc
    - `SUPABASE_SERVICE_ROLE_KEY`: the project's secret key (legacy `service_role` key is accepted by the current Worker)
 6. Use a storage path beginning with the authenticated user's UUID. The frontend and Worker already generate and validate paths this way.
 
-Authentication uses Supabase email/password sign-up, sign-in, password reset, and persisted browser sessions. Supabase email confirmation and SMTP settings remain governed by your project's Auth settings.
+Authentication uses email/password sign-up, email verification, password sign-in, password reset, and persisted browser sessions. Signup confirmation redirects to `/auth/callback`; the client clears the temporary verification session and returns to Sign In. Keep the **Confirm signup** email template's confirmation link as `{{ .ConfirmationURL }}`. Do not replace it with a one-time-code or passwordless sign-in flow.
+
+For real users, configure custom SMTP in **Project Settings → Authentication → SMTP Settings** (or the current **Authentication → SMTP Settings** page). Supabase's built-in email provider is for low-volume testing and currently permits 2 emails per project per hour. Review **Authentication → Rate Limits** before launch. Supabase Auth applies a default 60-second per-user window to signup confirmation requests and 429 limits to Auth endpoints; the UI blocks repeat signup and resend requests and shows retry guidance when the server rate-limits a request.
+
+Auth calls go directly from the browser to Supabase. They do not pass through the Cloudflare Worker or its optional Upstash limiter. Worker/Upstash limits protect `/api/*` requests separately and cannot change Supabase Auth email or sign-in limits.
 
 ## Cloudflare Workers AI
 

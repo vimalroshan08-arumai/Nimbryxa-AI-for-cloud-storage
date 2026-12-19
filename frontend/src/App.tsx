@@ -123,6 +123,39 @@ function messageOf(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
+function authRateLimitSeconds(error: unknown) {
+  if (typeof error !== "object" || error === null) return null;
+  const status = "status" in error && typeof error.status === "number" ? error.status : null;
+  const code = "code" in error && typeof error.code === "string" ? error.code : "";
+  const message = messageOf(error, "");
+  if (status !== 429 && !/rate.?limit/i.test(code) && !/rate.?limit|too many requests/i.test(message)) return null;
+  const retryAfter = message.match(/(?:after|in)\s+(\d+)\s*seconds?/i);
+  return Math.max(1, retryAfter ? Number(retryAfter[1]) : 60);
+}
+
+function authErrorMessage(error: unknown) {
+  const message = messageOf(error, "Authentication failed. Please try again.");
+  const name = error instanceof Error ? error.name : "";
+  const cooldown = authRateLimitSeconds(error);
+  if (cooldown) return `Too many authentication requests. Please try again in ${cooldown} seconds.`;
+  if (name === "AuthRetryableFetchError" || /network|failed to fetch|fetch failed/i.test(message)) {
+    return "Network error. Check your connection and try again.";
+  }
+  if (/already registered|already exists/i.test(message)) {
+    return "If an account exists for this email, check your inbox or sign in.";
+  }
+  if (/invalid login credentials|invalid credentials/i.test(message)) {
+    return "Email or password is incorrect.";
+  }
+  if (/email not confirmed/i.test(message)) {
+    return "Please verify your email before signing in. Check your inbox or resend the verification email.";
+  }
+  if (/password.*(weak|short|at least|required|characters)|weak password/i.test(message)) {
+    return "Password does not meet the Supabase Auth password requirements.";
+  }
+  return message;
+}
+
 function displayDate(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -242,24 +275,83 @@ function DialogFrame({ title, onClose, children, className = "" }: {
   );
 }
 
-function AuthScreen({ recovery, onRecoveryComplete }: { recovery: boolean; onRecoveryComplete: () => void }) {
-  const [mode, setMode] = useState<"login" | "register" | "reset">(recovery ? "reset" : "login");
-  const [email, setEmail] = useState("");
+function AuthScreen({
+  recovery,
+  verificationNotice,
+  verificationError,
+  verificationEmail: initialVerificationEmail,
+  onRecoveryComplete,
+  onSignupStart,
+  onSignupFinish,
+}: {
+  recovery: boolean;
+  verificationNotice: string;
+  verificationError: string;
+  verificationEmail: string;
+  onRecoveryComplete: () => void;
+  onSignupStart: () => void;
+  onSignupFinish: () => void;
+}) {
+  const [mode, setMode] = useState<"login" | "register" | "reset" | "verify">(recovery ? "reset" : "login");
+  const [email, setEmail] = useState(initialVerificationEmail);
+  const [verificationEmail, setVerificationEmail] = useState(initialVerificationEmail);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [error, setError] = useState(verificationError);
+  const [notice, setNotice] = useState(verificationNotice);
+  const submitInProgress = useRef(false);
+  const resendInProgress = useRef(false);
 
   useEffect(() => {
     if (recovery) setMode("reset");
   }, [recovery]);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResendCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  async function resendVerificationEmail() {
+    if (!supabase || resendInProgress.current) return;
+    if (resendCooldown > 0) {
+      setNotice("We have already sent you a verification email. Please check your inbox.");
+      return;
+    }
+
+    resendInProgress.current = true;
+    setResending(true);
+    setError("");
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: verificationEmail,
+        options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (resendError) throw resendError;
+      setResendCooldown(60);
+      setNotice("Verification email sent. Check your inbox.");
+    } catch (reason) {
+      const cooldown = authRateLimitSeconds(reason);
+      if (cooldown) setResendCooldown(cooldown);
+      setError(authErrorMessage(reason));
+    } finally {
+      resendInProgress.current = false;
+      setResending(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
+    if (submitInProgress.current) return;
+    submitInProgress.current = true;
     setBusy(true);
     setError("");
     setNotice("");
+    let signupStarted = false;
     try {
       if (mode === "reset" && recovery) {
         const { error: updateError } = await supabase.auth.updateUser({ password });
@@ -275,23 +367,56 @@ function AuthScreen({ recovery, onRecoveryComplete }: { recovery: boolean; onRec
         if (resetError) throw resetError;
         setNotice("If an account exists for that email, a reset link is on its way.");
       } else if (mode === "register") {
+        onSignupStart();
+        signupStarted = true;
         const { data, error: signUpError } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: window.location.origin },
+          options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
         });
         if (signUpError) throw signUpError;
-        setNotice(data.session ? "Account created. Your workspace is ready." : "Check your inbox to confirm your email and finish creating the account.");
+        if (data.session) {
+          await supabase.auth.signOut({ scope: "local" });
+          setError("Email verification is not enabled. Turn on Confirm Email in Supabase Auth before creating accounts.");
+          return;
+        }
+        setVerificationEmail(email);
+        setPassword("");
+        setMode("verify");
+        setResendCooldown(60);
+        setNotice("Check your email to verify your account.");
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-        if (signInError) throw signInError;
+        if (signInError) {
+          if (/email not confirmed/i.test(messageOf(signInError, ""))) {
+            setVerificationEmail(email);
+            setPassword("");
+            setMode("verify");
+            setResendCooldown(0);
+            setNotice("Please verify your email before signing in. Check your inbox.");
+            return;
+          }
+          throw signInError;
+        }
       }
     } catch (reason) {
-      setError(messageOf(reason, "Authentication failed. Please try again."));
+      if (mode === "register" && /already registered|already exists/i.test(messageOf(reason, ""))) {
+        setVerificationEmail(email);
+        setPassword("");
+        setMode("verify");
+        setResendCooldown(60);
+        setNotice("Check your email to verify your account.");
+        return;
+      }
+      setError(authErrorMessage(reason));
     } finally {
+      if (signupStarted) onSignupFinish();
+      submitInProgress.current = false;
       setBusy(false);
     }
   }
+
+  const verificationView = mode === "verify";
 
   return (
     <main className="auth-page">
@@ -310,36 +435,54 @@ function AuthScreen({ recovery, onRecoveryComplete }: { recovery: boolean; onRec
       </section>
       <section className="auth-form-wrap">
         <div className="auth-form">
-          <h2>{mode === "register" ? "Create your account" : mode === "reset" ? "Reset your password" : "Welcome back"}</h2>
-          <p>{mode === "register" ? "Start with a secure personal workspace." : mode === "reset" ? "Choose a new password for your account." : "Sign in to continue to your files."}</p>
-          <form onSubmit={(event) => void submit(event)}>
-            {mode !== "reset" || !recovery ? (
-              <label className="form-field">
-                <span>Email address</span>
-                <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
-              </label>
-            ) : null}
-            {mode !== "reset" || recovery ? (
-              <label className="form-field">
-                <span>{recovery ? "New password" : "Password"}</span>
-                <input
-                  type="password"
-                  autoComplete={recovery || mode === "register" ? "new-password" : "current-password"}
-                  minLength={8}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                />
-                <small>Use at least 8 characters.</small>
-              </label>
-            ) : null}
-            {error && <p className="inline-notice inline-notice--error" role="alert">{error}</p>}
-            {notice && <p className="inline-notice inline-notice--success" role="status">{notice}</p>}
-            <button className="button button--primary button--wide" type="submit" disabled={busy}>
-              {busy && <LoaderCircle className="spin" size={16} />}
-              {mode === "register" ? "Create account" : mode === "reset" ? recovery ? "Update password" : "Send reset link" : "Sign in"}
-            </button>
-          </form>
+          <h2>{verificationView ? "Check your email" : mode === "register" ? "Create your account" : mode === "reset" ? "Reset your password" : "Welcome back"}</h2>
+          <p>{verificationView ? "One more step to secure your account." : mode === "register" ? "Start with a secure personal workspace." : mode === "reset" ? "Choose a new password for your account." : "Sign in to continue to your files."}</p>
+          {verificationView ? (
+            <div className="auth-verification">
+              <p className="inline-notice inline-notice--success" role="status">{notice || "Check your email to verify your account."}</p>
+              <p className="auth-verification__email">{verificationEmail}</p>
+              <p className="muted-copy">We have already sent you a verification email. Please check your inbox.</p>
+              {error && <p className="inline-notice inline-notice--error" role="alert">{error}</p>}
+              <button
+                className="button button--primary button--wide"
+                type="button"
+                onClick={() => void resendVerificationEmail()}
+                disabled={resending || resendCooldown > 0}
+              >
+                {resending && <LoaderCircle className="spin" size={16} />}
+                {resendCooldown > 0 ? `Resend verification email (${resendCooldown}s)` : "Resend verification email"}
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(event) => void submit(event)}>
+              {mode !== "reset" || !recovery ? (
+                <label className="form-field">
+                  <span>Email address</span>
+                  <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+                </label>
+              ) : null}
+              {mode !== "reset" || recovery ? (
+                <label className="form-field">
+                  <span>{recovery ? "New password" : "Password"}</span>
+                  <input
+                    type="password"
+                    autoComplete={recovery || mode === "register" ? "new-password" : "current-password"}
+                    minLength={8}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    required
+                  />
+                  <small>Use at least 8 characters.</small>
+                </label>
+              ) : null}
+              {error && <p className="inline-notice inline-notice--error" role="alert">{error}</p>}
+              {notice && <p className="inline-notice inline-notice--success" role="status">{notice}</p>}
+              <button className="button button--primary button--wide" type="submit" disabled={busy}>
+                {busy && <LoaderCircle className="spin" size={16} />}
+                {mode === "register" ? "Create account" : mode === "reset" ? recovery ? "Update password" : "Send reset link" : "Sign in"}
+              </button>
+            </form>
+          )}
           {!recovery && (
             <div className="auth-form__links">
               {mode === "login" ? (
@@ -348,7 +491,7 @@ function AuthScreen({ recovery, onRecoveryComplete }: { recovery: boolean; onRec
                   <span>New here? <button type="button" onClick={() => { setMode("register"); setError(""); setNotice(""); }}>Create an account</button></span>
                 </>
               ) : (
-                <button type="button" onClick={() => { setMode("login"); setError(""); setNotice(""); }}>Back to sign in</button>
+                <button type="button" onClick={() => { setMode("login"); setEmail(verificationView ? verificationEmail : email); setError(""); setNotice(""); }}>Back to sign in</button>
               )}
             </div>
           )}
@@ -1543,29 +1686,90 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [recovery, setRecovery] = useState(false);
+  const [verificationNotice, setVerificationNotice] = useState("");
+  const [verificationError, setVerificationError] = useState("");
+  const [verificationEmail, setVerificationEmail] = useState("");
+  const signupInProgress = useRef(false);
   const shareToken = useMemo(() => {
     const match = window.location.pathname.match(/^\/share\/([^/]+)\/?$/);
     return match ? decodeURIComponent(match[1]) : null;
   }, []);
+  const isVerificationCallback = useRef(window.location.pathname === "/auth/callback");
 
   useEffect(() => {
     if (!supabase) {
       setAuthReady(true);
       return;
     }
+    const authClient = supabase;
     let active = true;
-    void supabase.auth.getSession().then(({ data, error }) => {
+    let verificationCallbackFinished = false;
+    const finishVerificationCallback = async (candidate: Session | null) => {
+      if (verificationCallbackFinished || !active) return;
+      verificationCallbackFinished = true;
+      const isVerified = Boolean(candidate?.user.email_confirmed_at || candidate?.user.confirmed_at);
+      const email = isVerified ? candidate?.user.email ?? "" : "";
+      let cleanupFailed = false;
+      try {
+        const { error: signOutError } = await authClient.auth.signOut({ scope: "local" });
+        cleanupFailed = Boolean(signOutError);
+      } catch {
+        cleanupFailed = true;
+      }
       if (!active) return;
-      if (error) console.error("Could not restore Supabase session.", error);
-      setSession(data.session);
+      setSession(null);
+      setRecovery(false);
+      if (isVerified) {
+        setVerificationEmail(email);
+        setVerificationNotice("Email verified successfully. Please sign in.");
+        setVerificationError(cleanupFailed
+          ? "Your email is verified, but the temporary browser session could not be fully cleared. Please reload before signing in."
+          : "");
+      } else {
+        setVerificationNotice("");
+        setVerificationError("Verification link is invalid or expired. Request a new verification email and try again.");
+      }
+      window.history.replaceState(window.history.state, "", `${window.location.origin}/`);
+      isVerificationCallback.current = false;
       setAuthReady(true);
-    });
+    };
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (isVerificationCallback.current) {
+        if (nextSession) window.setTimeout(() => { void finishVerificationCallback(nextSession); }, 0);
+        return;
+      }
+      if (signupInProgress.current && nextSession) return;
       setSession(nextSession);
       if (event === "PASSWORD_RECOVERY") setRecovery(true);
       if (event === "SIGNED_OUT") setRecovery(false);
       setAuthReady(true);
     });
+
+    if (isVerificationCallback.current) {
+      const params = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.slice(1));
+      const callbackError = params.get("error_code") || params.get("error") || hashParams.get("error_code") || hashParams.get("error");
+      if (callbackError) {
+        void finishVerificationCallback(null);
+      } else {
+        void authClient.auth.getSession()
+          .then(({ data, error }) => {
+            if (!active) return;
+            if (error) void finishVerificationCallback(null);
+            else void finishVerificationCallback(data.session);
+          })
+          .catch(() => { void finishVerificationCallback(null); });
+      }
+    } else {
+      void supabase.auth.getSession().then(({ data, error }) => {
+        if (!active) return;
+        if (error) console.error("Could not restore Supabase session.", error);
+        setSession(data.session);
+        setAuthReady(true);
+      });
+    }
+
     return () => {
       active = false;
       subscription.unsubscribe();
@@ -1574,8 +1778,35 @@ export default function App() {
 
   if (shareToken) return <SharedDownload token={shareToken} />;
   if (!hasSupabaseConfig) return <SetupScreen />;
+  if (isVerificationCallback.current && !authReady) return <main className="auth-loading"><LoadingMark label="Verifying your email…" /></main>;
   if (!authReady) return <main className="auth-loading"><LoadingMark label="Connecting to your account…" /></main>;
-  if (!session) return <AuthScreen recovery={recovery} onRecoveryComplete={() => setRecovery(false)} />;
-  if (recovery) return <AuthScreen recovery onRecoveryComplete={() => setRecovery(false)} />;
+  if (!session) return (
+    <AuthScreen
+      recovery={recovery}
+      verificationNotice={verificationNotice}
+      verificationError={verificationError}
+      verificationEmail={verificationEmail}
+      onRecoveryComplete={() => setRecovery(false)}
+      onSignupStart={() => { signupInProgress.current = true; }}
+      onSignupFinish={() => {
+        signupInProgress.current = false;
+        setSession(null);
+      }}
+    />
+  );
+  if (recovery) return (
+    <AuthScreen
+      recovery
+      verificationNotice={verificationNotice}
+      verificationError={verificationError}
+      verificationEmail={verificationEmail}
+      onRecoveryComplete={() => setRecovery(false)}
+      onSignupStart={() => { signupInProgress.current = true; }}
+      onSignupFinish={() => {
+        signupInProgress.current = false;
+        setSession(null);
+      }}
+    />
+  );
   return <AccountWorkspace session={session} />;
 }
