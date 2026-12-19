@@ -404,6 +404,17 @@ h3 {
   font-size: 11px;
 }
 
+:root[data-theme="light"] .sidebar-storage {
+  border-color: color-mix(in srgb, var(--amber) 26%, var(--line));
+  background: color-mix(in srgb, var(--sidebar) 88%, var(--amber) 12%);
+}
+
+:root[data-theme="light"] .sidebar-storage__label,
+:root[data-theme="light"] .sidebar-storage > strong,
+:root[data-theme="light"] .sidebar-storage > span {
+  color: #eee5d5;
+}
+
 .sidebar-account {
   gap: 9px;
   margin-top: 8px;
@@ -3957,7 +3968,6 @@ h3 {
 .brand-logo-icon { display: none; width: 34px; height: 34px; flex: 0 0 auto; }
 .brand-logo-icon--light { display: none; }
 [data-theme="light"] .brand-logo-icon--dark { display: none; }
-[data-theme="light"] .brand-logo-icon--light { display: block; }
 .sidebar-assistant-restore {
   display: flex;
   min-height: 44px;
