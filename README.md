@@ -73,6 +73,8 @@ For real users, configure custom SMTP in **Project Settings â†’ Authentication â
 
 Auth calls go directly from the browser to Supabase. They do not pass through the Cloudflare Worker or its optional Upstash limiter. Worker/Upstash limits protect `/api/*` requests separately and cannot change Supabase Auth email or sign-in limits.
 
+For Cloudflare Builds, run `npm run build` from the repository root and deploy with `npx wrangler deploy`. The checked-in `frontend/.env.production` contains only the public Supabase URL and publishable browser key. Update these values when changing projects. Keep service-role and Redis secrets in Worker secrets.
+
 ## Cloudflare Workers AI
 
 The Worker uses its `AI` binding and requires no local model installation or AI API key. Model IDs can be overridden with the `AI_CHAT_MODEL` and `AI_EMBED_MODEL` Wrangler variables. Defaults:
@@ -82,7 +84,7 @@ The Worker uses its `AI` binding and requires no local model installation or AI 
 
 BGE-M3 supports more than 100 languages. This documents model capability, not a verified Tamil quality score; live Tamil/English inference was not run during local checks.
 
-The checked-in `worker/wrangler.jsonc` defines the binding with `remote: true`. Run `npx wrangler login` and authorize the Cloudflare account before starting `npm run dev`. Local `wrangler dev` AI calls execute remotely and consume that account's Workers AI quota. Health reports the binding as configured, not verified online; availability is checked only when a model request is made.
+The checked-in `wrangler.jsonc` defines the binding with `remote: true`. Run `npx wrangler login` and authorize the Cloudflare account before starting `npm run dev`. Local `wrangler dev` AI calls execute remotely and consume that account's Workers AI quota. Health reports the binding as configured, not verified online; availability is checked only when a model request is made.
 
 Workers AI currently includes a free allocation of 10,000 Neurons per day. Usage beyond this allocation requires a Workers Paid plan and is billed; this project does not enable or upgrade a plan automatically. Some models require a paid plan. Review current [pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) and [limits](https://developers.cloudflare.com/workers-ai/platform/limits/) before processing large collections.
 

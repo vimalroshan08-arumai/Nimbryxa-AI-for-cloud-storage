@@ -82,8 +82,8 @@ async function openRegistration() {
 
 async function createAccount(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Create an account" }));
-  await user.type(screen.getByLabelText("Email address"), "person@example.com");
-  await user.type(screen.getByLabelText(/Password/), "password123");
+  fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+  fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
   await user.click(screen.getByRole("button", { name: /^Create account$/ }));
 }
 
@@ -145,8 +145,8 @@ describe("Supabase email verification authentication", () => {
     expect(new URLSearchParams(window.location.search).get("assistant")).toBe("1");
     expect(screen.queryByRole("button", { name: "Open Ask My Files assistant" })).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Email address"), "person@example.com");
-    await user.type(screen.getByLabelText(/Password/), "password123");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByLabelText("Ask a question")).toBeVisible();
@@ -204,8 +204,8 @@ describe("Supabase email verification authentication", () => {
 
     await openSignIn();
     await user.click(screen.getByRole("button", { name: "Create an account" }));
-    await user.type(screen.getByLabelText("Email address"), "person@example.com");
-    await user.type(screen.getByLabelText(/Password/), "password123");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     const submit = screen.getByRole("button", { name: /^Create account$/ });
     await user.click(submit);
     await user.click(submit);
@@ -304,7 +304,7 @@ describe("Supabase email verification authentication", () => {
     expect(window.location.pathname).toBe("/");
     expect(window.location.hash).toBe("");
 
-    await user.type(screen.getByLabelText(/Password/), "password123");
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "Your files" })).toBeVisible();
   });
@@ -323,8 +323,8 @@ describe("Supabase email verification authentication", () => {
     authMocks.signInWithPassword.mockResolvedValue({ error: new Error("Invalid login credentials") });
 
     await openSignIn();
-    await user.type(screen.getByLabelText("Email address"), "person@example.com");
-    await user.type(screen.getByLabelText(/Password/), "wrong-password");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "wrong-password" } });
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(authMocks.signInWithPassword).toHaveBeenCalledWith({
@@ -340,8 +340,8 @@ describe("Supabase email verification authentication", () => {
     authMocks.signInWithPassword.mockResolvedValue({ error: new Error("Email not confirmed") });
 
     await openSignIn();
-    await user.type(screen.getByLabelText("Email address"), "person@example.com");
-    await user.type(screen.getByLabelText(/Password/), "password123");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("heading", { name: "Check your email" })).toBeVisible();
@@ -362,8 +362,8 @@ describe("Supabase email verification authentication", () => {
     authMocks.signInWithPassword.mockResolvedValue({ error: networkError });
 
     await openSignIn();
-    await user.type(screen.getByLabelText("Email address"), "person@example.com");
-    await user.type(screen.getByLabelText(/Password/), "password123");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Network error. Check your connection and try again.");
@@ -378,8 +378,8 @@ describe("Supabase email verification authentication", () => {
     });
 
     await openSignIn();
-    await user.type(screen.getByLabelText("Email address"), "person@example.com");
-    await user.type(screen.getByLabelText(/Password/), "password123");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(authMocks.signInWithPassword).toHaveBeenCalledTimes(1);
@@ -428,8 +428,8 @@ describe("Supabase email verification authentication", () => {
     });
 
     await openSignIn();
-    await user.type(screen.getByLabelText("Email address"), "person@example.com");
-    await user.type(screen.getByLabelText(/Password/), "password123");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "person@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "password123" } });
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByRole("heading", { name: "Your files" });
 
