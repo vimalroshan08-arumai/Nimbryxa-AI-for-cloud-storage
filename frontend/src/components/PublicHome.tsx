@@ -238,7 +238,7 @@ export default function PublicHome({ onGetStarted, onSignIn, onOpenAssistant }: 
                 </button>
                 <button className="public-home__button public-home__button--secondary public-home__button--large" type="button" onClick={onSignIn}>Sign In</button>
               </div>
-              <div className="public-home__hero-note"><ShieldCheck size={15} aria-hidden="true" /> Private Supabase storage · Cloudflare Workers AI when configured</div>
+              <div className="public-home__hero-note"><ShieldCheck size={15} aria-hidden="true" /> Private cloud storage</div>
             </div>
             <ProductPreview />
           </div>
