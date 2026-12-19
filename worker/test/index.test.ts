@@ -29,6 +29,30 @@ afterEach(() => {
 });
 
 describe("Worker API", () => {
+  it("unwraps the table returned by the storage usage RPC", async () => {
+    stubSupabaseFetch((url) => {
+      expect(url.pathname).toBe("/rest/v1/rpc/get_storage_usage");
+      return new Response(JSON.stringify([{
+        file_count: 3, storage_bytes: 2048, trash_count: 0, folder_count: 2, indexed_count: 1,
+      }]), { status: 200 });
+    });
+    const response = await app.request("/api/storage-usage", {
+      headers: { Authorization: "Bearer valid-session" },
+    }, authEnv);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      file_count: 3, storage_bytes: 2048, trash_count: 0, folder_count: 2, indexed_count: 1,
+    });
+  });
+
+  it("rejects malformed storage usage without crashing the dashboard", async () => {
+    stubSupabaseFetch(() => new Response("[]", { status: 200 }));
+    const response = await app.request("/api/storage-usage", {
+      headers: { Authorization: "Bearer valid-session" },
+    }, authEnv);
+    expect(response.status).toBe(502);
+  });
+
   it("reports Workers AI as unavailable when no binding exists", async () => {
     const response = await app.request("/api/health", {}, {});
 

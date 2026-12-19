@@ -92,6 +92,27 @@ export class RequestError extends Error {
   }
 }
 
+let sessionRefresh: Promise<string | null> | null = null;
+
+async function refreshApiSession(previousToken: string): Promise<string | null> {
+  if (!supabase) return null;
+  if (!sessionRefresh) {
+    const auth = supabase.auth;
+    sessionRefresh = (async () => {
+      const current = await auth.getSession();
+      if (current.data.session?.access_token && current.data.session.access_token !== previousToken) {
+        return current.data.session.access_token;
+      }
+      const { data, error } = await auth.refreshSession();
+      if (error && (error.name === "AuthRetryableFetchError" || (error.status ?? 0) >= 500)) {
+        throw new RequestError("Could not refresh your session. Please try again.", 502);
+      }
+      return data.session?.access_token ?? null;
+    })().finally(() => { sessionRefresh = null; });
+  }
+  return sessionRefresh;
+}
+
 export async function requestJson<T>(
   path: string,
   token?: string,
@@ -103,10 +124,21 @@ export async function requestJson<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${apiBase}${path}`, {
+  let response = await fetch(`${apiBase}${path}`, {
     ...init,
     headers,
   });
+  if (response.status === 401 && token && supabase) {
+    const refreshedToken = await refreshApiSession(token);
+    if (refreshedToken) {
+      headers.set("Authorization", `Bearer ${refreshedToken}`);
+      response = await fetch(`${apiBase}${path}`, { ...init, headers });
+    }
+    if (!refreshedToken || response.status === 401) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+      throw new RequestError("Your session has expired. Please sign in again.", 401);
+    }
+  }
   if (response.status === 204) {
     if (!response.ok) throw new RequestError("The request could not be completed.", response.status);
     return undefined as T;
@@ -154,8 +186,12 @@ export function listShares(token: string): Promise<{ items: ShareRecord[] }> {
   return requestJson("/api/share", token);
 }
 
-export function getStorageUsage(token: string): Promise<StorageUsage> {
-  return requestJson("/api/storage-usage", token);
+export async function getStorageUsage(token: string): Promise<StorageUsage> {
+  const usage = await requestJson<StorageUsage>("/api/storage-usage", token);
+  if (!usage || !Number.isFinite(usage.file_count) || !Number.isFinite(usage.storage_bytes)) {
+    throw new RequestError("Storage usage returned an invalid response.", 502);
+  }
+  return usage;
 }
 
 export function getHealth(): Promise<{

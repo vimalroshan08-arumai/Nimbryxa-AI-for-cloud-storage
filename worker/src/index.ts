@@ -223,7 +223,12 @@ async function authenticate(c: Context<AppEnv>): Promise<AuthUser> {
     },
     signal: AbortSignal.timeout(8_000),
   });
-  if (!response.ok) throw new ApiError(401, "Your session is invalid or has expired. Sign in again.");
+  if (!response.ok) {
+    if ([400, 401, 403].includes(response.status)) {
+      throw new ApiError(401, "Your session is invalid or has expired. Sign in again.");
+    }
+    throw new ApiError(502, "Supabase authentication is temporarily unavailable.");
+  }
   const user = (await response.json()) as AuthUser;
   if (!uuidSchema.safeParse(user.id).success) throw new ApiError(401, "Supabase returned an invalid user session.");
   c.set("user", user);
@@ -607,8 +612,16 @@ app.delete("/api/folders/:id", authMiddleware, async (c) => {
 });
 
 app.get("/api/storage-usage", authMiddleware, async (c) => {
-  const usage = await rpc<{ file_count: number; storage_bytes: number }>(c, "get_storage_usage", {});
-  return c.json(usage);
+  const rows = await rpc<unknown>(c, "get_storage_usage", {});
+  const usage = z.array(z.object({
+    file_count: z.number().nonnegative(),
+    storage_bytes: z.number().nonnegative(),
+    trash_count: z.number().nonnegative().optional(),
+    folder_count: z.number().nonnegative().optional(),
+    indexed_count: z.number().nonnegative().optional(),
+  })).min(1).safeParse(rows);
+  if (!usage.success) throw new ApiError(502, "Storage usage returned an invalid response.");
+  return c.json(usage.data[0]);
 });
 
 app.post("/api/files/:id/index", authMiddleware, async (c) => {
