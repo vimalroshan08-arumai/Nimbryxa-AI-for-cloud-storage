@@ -197,14 +197,18 @@ export async function getStorageUsage(token: string): Promise<StorageUsage> {
   return usage;
 }
 
-export function getHealth(): Promise<{
-  status: string;
-  aiConfigured: boolean;
-  aiAvailable: null;
-  aiStatus: "configured" | "unavailable";
-  redisRateLimit: boolean;
-}> {
-  return requestJson("/api/health");
+export interface AdminOverview {
+  total_users: number;
+  active_files: number;
+  trashed_files: number;
+  indexed_files: number;
+  active_share_links: number;
+  storage_bytes: number;
+  services: { worker: "online"; aiConfigured: boolean; rateLimiting: boolean };
+}
+
+export function getAdminOverview(token: string): Promise<AdminOverview> {
+  return requestJson("/api/admin/overview", token);
 }
 
 export async function askSupport(

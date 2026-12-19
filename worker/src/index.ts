@@ -8,6 +8,7 @@ export interface Bindings {
   SUPABASE_URL?: string;
   SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  ADMIN_USER_IDS?: string;
   STORAGE_BUCKET?: string;
   CORS_ORIGINS?: string;
   AI?: Ai;
@@ -25,6 +26,7 @@ export interface Bindings {
 interface AuthUser {
   id: string;
   email?: string;
+  aal?: string;
 }
 
 type AppEnv = {
@@ -139,6 +141,16 @@ function supabaseRoot(env: Bindings): string {
   return env.SUPABASE_URL.replace(/\/+$/, "");
 }
 
+function serviceKeyHeaders(secret: string, extra?: HeadersInit): Headers {
+  const headers = new Headers(extra);
+  headers.set("apikey", secret);
+  // Legacy service_role keys are JWTs. New sb_secret_* keys are opaque API
+  // keys and must not be sent as Bearer tokens (the gateway rejects them).
+  if (secret.startsWith("sb_secret_")) headers.delete("Authorization");
+  else headers.set("Authorization", `Bearer ${secret}`);
+  return headers;
+}
+
 function parseOrigins(env: Bindings): string[] {
   return (env.CORS_ORIGINS ?? "")
     .split(",")
@@ -240,6 +252,18 @@ async function authenticate(c: Context<AppEnv>): Promise<AuthUser> {
   }
   const user = (await response.json()) as AuthUser;
   if (!uuidSchema.safeParse(user.id).success) throw new ApiError(401, "Supabase returned an invalid user session.");
+  // The Auth API validated this bearer token above; read its signed AAL claim
+  // only after that validation so admin access can require an MFA session.
+  const tokenPayload = token.split(".")[1];
+  if (tokenPayload) {
+    try {
+      const normalized = tokenPayload.replace(/-/g, "+").replace(/_/g, "/");
+      const claims = JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="))) as { aal?: unknown };
+      user.aal = typeof claims.aal === "string" ? claims.aal : undefined;
+    } catch {
+      user.aal = undefined;
+    }
+  }
   c.set("user", user);
   c.set("accessToken", token);
   return user;
@@ -452,12 +476,44 @@ function urlEncodedPath(path: string): string {
 }
 
 app.get("/api/health", async (c) => {
+  return c.json({ status: "ok" });
+});
+
+function isAdminIdentity(c: Context<AppEnv>): boolean {
+  const user = c.get("user");
+  const allowedIds = (c.env.ADMIN_USER_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  return allowedIds.includes(user.id);
+}
+
+app.get("/api/admin/overview", authMiddleware, async (c) => {
+  if (!isAdminIdentity(c)) return jsonError(c, 403, "Admin access is not enabled for this account.");
+  if (c.get("user").aal !== "aal2") return jsonError(c, 403, "MFA verification is required for the admin dashboard.");
+  if (!c.env.SUPABASE_SERVICE_ROLE_KEY) throw new ApiError(503, "Admin reporting is not configured.");
+  const response = await fetch(`${supabaseRoot(c.env)}/rest/v1/rpc/admin_dashboard_summary`, {
+    method: "POST",
+    headers: serviceKeyHeaders(c.env.SUPABASE_SERVICE_ROLE_KEY, { "Content-Type": "application/json" }),
+    body: "{}",
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok) {
+    console.error("Admin aggregate query failed", response.status);
+    throw new ApiError(502, "Admin overview is temporarily unavailable.");
+  }
+  const data = await response.json() as Array<{
+    total_users: number; active_files: number; trashed_files: number;
+    indexed_files: number; active_share_links: number; storage_bytes: number;
+  }>;
+  const summary = data[0];
+  if (!summary || Object.values(summary).some((value) => !Number.isFinite(value) || value < 0)) {
+    throw new ApiError(502, "Admin overview returned invalid data.");
+  }
   return c.json({
-    status: "ok",
-    aiConfigured: Boolean(c.env.AI),
-    aiAvailable: null,
-    aiStatus: c.env.AI ? "configured" : "unavailable",
-    redisRateLimit: Boolean(c.env.UPSTASH_REDIS_REST_URL && c.env.UPSTASH_REDIS_REST_TOKEN),
+    ...summary,
+    services: {
+      worker: "online",
+      aiConfigured: Boolean(c.env.AI),
+      rateLimiting: Boolean(c.env.UPSTASH_REDIS_REST_URL && c.env.UPSTASH_REDIS_REST_TOKEN),
+    },
   });
 });
 
@@ -1020,11 +1076,7 @@ app.get("/api/share/:token", async (c) => {
   if (!c.env.SUPABASE_SERVICE_ROLE_KEY) throw new ApiError(503, "Secure sharing is not configured.");
   const [shared] = await fetch(`${supabaseRoot(c.env)}/rest/v1/rpc/get_shared_file`, {
     method: "POST",
-    headers: {
-      apikey: c.env.SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${c.env.SUPABASE_SERVICE_ROLE_KEY}`,
-      "Content-Type": "application/json",
-    },
+    headers: serviceKeyHeaders(c.env.SUPABASE_SERVICE_ROLE_KEY, { "Content-Type": "application/json" }),
     body: JSON.stringify({ p_token_hash: await sha256Hex(token) }),
     signal: AbortSignal.timeout(8_000),
   }).then(async (response) => {
@@ -1042,11 +1094,7 @@ app.get("/api/share/:token", async (c) => {
     `${supabaseRoot(c.env)}/storage/v1/object/sign/${encodeURIComponent(bucket)}/${urlEncodedPath(shared.storage_path)}`,
     {
       method: "POST",
-      headers: {
-        apikey: c.env.SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${c.env.SUPABASE_SERVICE_ROLE_KEY}`,
-        "Content-Type": "application/json",
-      },
+      headers: serviceKeyHeaders(c.env.SUPABASE_SERVICE_ROLE_KEY, { "Content-Type": "application/json" }),
       body: JSON.stringify({ expiresIn: 300, download: shared.file_name }),
       signal: AbortSignal.timeout(8_000),
     },

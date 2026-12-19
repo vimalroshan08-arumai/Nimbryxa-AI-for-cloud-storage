@@ -53,7 +53,7 @@ import {
   fileTypeLabel,
   formatBytes,
   getConfiguredMaxUploadBytes,
-  getHealth,
+  getAdminOverview,
   getStorageUsage,
   hasSupabaseConfig,
   indexFile,
@@ -81,13 +81,14 @@ import {
   type FolderRecord,
   type ShareRecord,
   type StorageUsage,
+  type AdminOverview,
 } from "./lib/api";
 
 const AIWorkspace = lazy(() => import("./components/AIWorkspace"));
 const FilePreview = lazy(() => import("./components/FilePreview"));
 const SpeechControls = lazy(() => import("./components/SpeechControls"));
 
-type PageId = "dashboard" | "files" | "recent" | "shared" | "search" | "chat" | "trash" | "settings";
+type PageId = "dashboard" | "files" | "recent" | "shared" | "search" | "chat" | "trash" | "settings" | "admin";
 type DialogMode = "rename" | "move" | "share" | "folder" | null;
 type Toast = { id: number; tone: "success" | "error" | "info"; message: string };
 type UploadItem = { id: string; name: string; progress: number; status: "uploading" | "done" | "error"; message?: string };
@@ -123,7 +124,8 @@ const pageCopy: Record<PageId, { title: string; description: string }> = {
   search: { title: "AI Search", description: "Find documents by name or meaning." },
   chat: { title: "Ask My Files", description: "Ask questions about your indexed documents." },
   trash: { title: "Trash", description: "Restore files or remove them permanently." },
-  settings: { title: "Settings", description: "Manage your account, appearance, and technical services." },
+  settings: { title: "Settings", description: "Manage your account and appearance." },
+  admin: { title: "Admin overview", description: "Private, high-level service and usage totals." },
 };
 
 function messageOf(error: unknown, fallback: string) {
@@ -565,7 +567,7 @@ function NewMenu({ onUpload, onCreateFolder, className = "" }: {
   );
 }
 
-function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, filesAssistantMinimized, onRestoreFilesAssistant, theme, toggleTheme, usage, trashCount, userEmail, onSignOut, onDownload, onUpload, onCreateFolder }: {
+function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, filesAssistantMinimized, onRestoreFilesAssistant, theme, toggleTheme, usage, trashCount, userEmail, isAdmin, onSignOut, onDownload, onUpload, onCreateFolder }: {
   page: PageId;
   setPage: (page: PageId) => void;
   open: boolean;
@@ -579,6 +581,7 @@ function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, f
   usage: StorageUsage | null;
   trashCount: number | null;
   userEmail: string;
+  isAdmin: boolean;
   onSignOut: () => void;
   onDownload: () => void;
   onUpload: () => void;
@@ -685,6 +688,15 @@ function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, f
               ))}
             </div>
           ))}
+          {isAdmin && (
+            <div className="nav-group">
+              <p className="nav-group__label">Administration</p>
+              <button className={`nav-link ${page === "admin" ? "nav-link--active" : ""}`} type="button" aria-label={collapsed ? "Admin overview" : undefined} title={collapsed ? "Admin overview" : undefined} aria-current={page === "admin" ? "page" : undefined} onClick={() => { setPage("admin"); onClose(); }}>
+                <ShieldCheck size={17} strokeWidth={1.8} aria-hidden="true" />
+                <span>Admin overview</span>
+              </button>
+            </div>
+          )}
         </nav>
         <div className="sidebar__bottom">
           {filesAssistantMinimized && (
@@ -880,8 +892,18 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [shares, setShares] = useState<ShareRecord[]>([]);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
-  const [health, setHealth] = useState<Awaited<ReturnType<typeof getHealth>> | null>(null);
-  const [healthError, setHealthError] = useState("");
+  const [adminOverview, setAdminOverview] = useState<AdminOverview | null>(null);
+  const [adminAccess, setAdminAccess] = useState<"unknown" | "owner" | "mfa-required" | "none">("unknown");
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState("");
+  const [adminMfaCode, setAdminMfaCode] = useState("");
+  const [adminMfaError, setAdminMfaError] = useState("");
+  const [adminMfaBusy, setAdminMfaBusy] = useState(false);
+  const [mfaSetup, setMfaSetup] = useState<{ factorId: string; secret: string; qrCode: string } | null>(null);
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [mfaSetupCode, setMfaSetupCode] = useState("");
+  const [mfaSetupError, setMfaSetupError] = useState("");
+  const [mfaSetupBusy, setMfaSetupBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [moreLoading, setMoreLoading] = useState(false);
   const [listError, setListError] = useState("");
@@ -1080,22 +1102,120 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     void refreshOverview();
   }, [refreshOverview]);
 
+  const loadAdminOverview = useCallback(async () => {
+    setAdminLoading(true);
+    setAdminError("");
+    try {
+      const result = await getAdminOverview(token);
+      setAdminOverview(result);
+      setAdminAccess("owner");
+    } catch (error) {
+      setAdminOverview(null);
+      if (typeof error === "object" && error !== null && "status" in error && error.status === 403) {
+        if (/MFA verification is required/i.test(messageOf(error, ""))) setAdminAccess("mfa-required");
+        else setAdminAccess("none");
+      } else {
+        setAdminAccess("unknown");
+        setAdminError(messageOf(error, "Admin overview could not be loaded."));
+      }
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => { void loadAdminOverview(); }, [loadAdminOverview]);
+
   useEffect(() => {
-    if (page !== "settings") return;
+    if (page !== "settings" || !supabase) return;
     let active = true;
-    void getHealth()
-      .then((result) => {
-        if (!active) return;
-        setHealth(result);
-        setHealthError("");
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setHealth(null);
-        setHealthError(messageOf(error, "Worker health check failed."));
-      });
+    void supabase.auth.mfa.listFactors().then(({ data, error }) => {
+      if (active) setMfaEnabled(!error && data.totp.some((factor) => factor.status === "verified"));
+    }).catch(() => { if (active) setMfaEnabled(false); });
     return () => { active = false; };
-  }, [page]);
+  }, [page, session.user.id]);
+
+  async function beginMfaSetup() {
+    if (!supabase) return;
+    setMfaSetupBusy(true);
+    setMfaSetupError("");
+    try {
+      const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", issuer: "Nimbryxa AI" });
+      if (error) throw error;
+      setMfaSetup({ factorId: data.id, secret: data.totp.secret, qrCode: data.totp.qr_code });
+    } catch (error) {
+      setMfaSetupError(messageOf(error, "Could not start authenticator setup."));
+    } finally {
+      setMfaSetupBusy(false);
+    }
+  }
+
+  async function verifyMfaSetup() {
+    if (!supabase || !mfaSetup) return;
+    setMfaSetupBusy(true);
+    setMfaSetupError("");
+    try {
+      const challenge = await supabase.auth.mfa.challenge({ factorId: mfaSetup.factorId });
+      if (challenge.error) throw challenge.error;
+      const verified = await supabase.auth.mfa.verify({
+        factorId: mfaSetup.factorId,
+        challengeId: challenge.data.id,
+        code: mfaSetupCode.replace(/\s/g, ""),
+      });
+      if (verified.error) throw verified.error;
+      setMfaSetup(null);
+      setMfaEnabled(true);
+      setMfaSetupCode("");
+      notify("success", "Authenticator verified. Admin access now requires a fresh MFA check.");
+      const freshToken = (await supabase.auth.getSession()).data.session?.access_token;
+      if (freshToken) {
+        try {
+          const result = await getAdminOverview(freshToken);
+          setAdminOverview(result);
+          setAdminAccess("owner");
+        } catch (error) {
+          setAdminOverview(null);
+          if (typeof error === "object" && error !== null && "status" in error && error.status === 403) setAdminAccess("none");
+        }
+      }
+    } catch (error) {
+      setMfaSetupError(messageOf(error, "The authenticator code could not be verified."));
+    } finally {
+      setMfaSetupBusy(false);
+    }
+  }
+
+  async function verifyAdminMfa() {
+    if (!supabase) return;
+    setAdminMfaBusy(true);
+    setAdminMfaError("");
+    try {
+      const factors = await supabase.auth.mfa.listFactors();
+      if (factors.error) throw factors.error;
+      const factor = factors.data.totp.find((item) => item.status === "verified");
+      if (!factor) {
+        setAdminMfaError("Set up your authenticator in Settings first.");
+        return;
+      }
+      const challenge = await supabase.auth.mfa.challenge({ factorId: factor.id });
+      if (challenge.error) throw challenge.error;
+      const verified = await supabase.auth.mfa.verify({
+        factorId: factor.id,
+        challengeId: challenge.data.id,
+        code: adminMfaCode.replace(/\s/g, ""),
+      });
+      if (verified.error) throw verified.error;
+      setAdminMfaCode("");
+      const freshToken = (await supabase.auth.getSession()).data.session?.access_token;
+      if (!freshToken) throw new Error("Your verified session could not be refreshed. Sign in again.");
+      const result = await getAdminOverview(freshToken);
+      setAdminOverview(result);
+      setAdminAccess("owner");
+    } catch (error) {
+      setAdminMfaError(messageOf(error, "The authenticator code could not be verified."));
+    } finally {
+      setAdminMfaBusy(false);
+    }
+  }
 
   const sortedFiles = useMemo(() => {
     const copy = [...files];
@@ -1513,6 +1633,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         usage={usage}
         trashCount={usage?.trash_count ?? null}
         userEmail={session.user.email ?? "Account"}
+        isAdmin={adminOverview !== null || adminAccess === "mfa-required"}
         onSignOut={() => void signOut()}
         onDownload={() => openDownloads()}
         onUpload={() => {
@@ -1744,14 +1865,33 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
                 <div className="settings-line"><div><strong>Color theme</strong><small>Your choice is stored only on this device.</small></div><div className="theme-chooser"><button className={theme === "dark" ? "is-selected" : ""} type="button" onClick={() => setTheme("dark")}><Moon size={15} /> Dark</button><button className={theme === "light" ? "is-selected" : ""} type="button" onClick={() => setTheme("light")}><Sun size={15} /> Light</button></div></div>
               </section>
               <section className="section-block settings-section">
-                <div className="section-heading"><div><h2>Services</h2><p>Availability reported by the Cloudflare Worker.</p></div><Activity size={17} /></div>
-                <div className="settings-service"><Cloud size={17} /><span><strong>Worker API</strong><small>{healthError || (health?.status === "ok" ? "Connected" : "Not available")}</small></span><span className={`status-chip ${health?.status === "ok" ? "status-chip--ok" : "status-chip--warn"}`}>{health?.status === "ok" ? "ONLINE" : "OFFLINE"}</span></div>
-                <div className="settings-service"><Sparkles size={17} /><span><strong>Workers AI</strong><small>{health?.aiConfigured ? "Binding configured; availability is checked when used." : "Optional · file management remains available"}</small></span><span className="status-chip status-chip--muted">{health ? health.aiConfigured ? "CONFIGURED" : "UNAVAILABLE" : "UNKNOWN"}</span></div>
-                <div className="settings-service"><Database size={17} /><span><strong>Redis rate limiting</strong><small>Optional service, controlled by the Worker configuration.</small></span><span className="status-chip status-chip--muted">{health ? health.redisRateLimit ? "ENABLED" : "DISABLED" : "UNKNOWN"}</span></div>
+                <div className="section-heading"><div><h2>Workspace</h2><p>Your files and account stay private to your signed-in account.</p></div><ShieldCheck size={17} /></div>
               </section>
               <section className="section-block settings-section">
-                <div className="section-heading"><div><h2>Account</h2><p>Signed in securely with Supabase Auth.</p></div></div>
-                <div className="settings-line"><div><strong>{session.user.email}</strong><small>User ID · <code>{session.user.id}</code></small></div><button className="button button--secondary" type="button" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div>
+                <div className="section-heading"><div><h2>Sign-in security</h2><p>Use an authenticator app for a second verification step.</p></div><ShieldCheck size={17} /></div>
+                {!mfaSetup ? (
+                  <div className="settings-line">
+                    <div><strong>Authenticator app</strong><small>{mfaEnabled ? "An authenticator is verified on this account." : adminAccess === "mfa-required" || adminOverview ? "Required to open the owner admin dashboard." : "Adds a second factor to your account."}</small></div>
+                    <button className="button button--secondary" type="button" onClick={() => void beginMfaSetup()} disabled={mfaSetupBusy || mfaEnabled}>
+                      {mfaSetupBusy && <LoaderCircle className="spin" size={15} />} {mfaEnabled ? "Authenticator enabled" : "Set up authenticator"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mfa-setup">
+                    <p>Scan this QR code with an authenticator app, or enter the setup key manually. Keep the key private.</p>
+                    <img src={mfaSetup.qrCode.startsWith("data:") ? mfaSetup.qrCode : `data:image/svg+xml,${encodeURIComponent(mfaSetup.qrCode)}`} alt="Authenticator setup QR code" />
+                    <label className="form-field"><span>Manual setup key</span><code>{mfaSetup.secret}</code></label>
+                    <form onSubmit={(event) => { event.preventDefault(); void verifyMfaSetup(); }}>
+                      <label className="form-field"><span>6-digit authenticator code</span><input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} value={mfaSetupCode} onChange={(event) => setMfaSetupCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
+                      <button className="button button--primary" type="submit" disabled={mfaSetupBusy || mfaSetupCode.length !== 6}>{mfaSetupBusy && <LoaderCircle className="spin" size={15} />} Verify and enable</button>
+                    </form>
+                  </div>
+                )}
+                {mfaSetupError && <p className="inline-notice inline-notice--error" role="alert">{mfaSetupError}</p>}
+              </section>
+              <section className="section-block settings-section">
+                <div className="section-heading"><div><h2>Account</h2><p>Manage the account currently signed in.</p></div></div>
+                <div className="settings-line"><div><strong>{session.user.email}</strong></div><button className="button button--secondary" type="button" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div>
               </section>
               <section className="section-block settings-section">
                 <div className="section-heading"><div><h2>App Downloads</h2><p>Check published installers or install the web app.</p></div><Download size={17} aria-hidden="true" /></div>
@@ -1763,6 +1903,51 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
                 </div>
               </section>
             </div>
+          )}
+
+          {page === "admin" && (
+            <section className="admin-overview">
+              {adminLoading && <LoadingMark label="Checking admin access…" />}
+              {!adminLoading && adminOverview && (
+                <>
+                  <div className="section-heading admin-overview__heading">
+                    <div><h2>Workspace totals</h2><p>Aggregated counts only; this view never exposes user emails or file contents.</p></div>
+                    <button className="button button--secondary" type="button" onClick={() => void loadAdminOverview()}><Activity size={15} /> Refresh</button>
+                  </div>
+                  <div className="admin-metrics">
+                    <article className="settings-section"><span>Accounts</span><strong>{adminOverview.total_users.toLocaleString()}</strong></article>
+                    <article className="settings-section"><span>Active files</span><strong>{adminOverview.active_files.toLocaleString()}</strong></article>
+                    <article className="settings-section"><span>In trash</span><strong>{adminOverview.trashed_files.toLocaleString()}</strong></article>
+                    <article className="settings-section"><span>Indexed files</span><strong>{adminOverview.indexed_files.toLocaleString()}</strong></article>
+                    <article className="settings-section"><span>Active share links</span><strong>{adminOverview.active_share_links.toLocaleString()}</strong></article>
+                    <article className="settings-section"><span>Stored data</span><strong>{formatBytes(adminOverview.storage_bytes)}</strong></article>
+                  </div>
+                  <section className="section-block settings-section admin-services">
+                    <div className="section-heading"><div><h2>Service status</h2><p>Operational details visible to the owner only.</p></div><ShieldCheck size={17} /></div>
+                    <div className="settings-service"><Cloud size={17} /><span><strong>Worker API</strong><small>Serving requests</small></span><span className="status-chip status-chip--ok">ONLINE</span></div>
+                    <div className="settings-service"><Sparkles size={17} /><span><strong>Workers AI</strong><small>Optional file intelligence service</small></span><span className="status-chip status-chip--muted">{adminOverview.services.aiConfigured ? "CONFIGURED" : "DISABLED"}</span></div>
+                    <div className="settings-service"><Database size={17} /><span><strong>Distributed rate limiting</strong><small>Upstash Redis configuration</small></span><span className="status-chip status-chip--muted">{adminOverview.services.rateLimiting ? "ENABLED" : "NOT CONFIGURED"}</span></div>
+                  </section>
+                </>
+              )}
+              {!adminLoading && !adminOverview && adminAccess === "mfa-required" && (
+                <section className="section-block settings-section admin-mfa-challenge">
+                  <div className="section-heading"><div><h2>Verify it’s you</h2><p>Enter the current code from your verified authenticator app to open the owner dashboard.</p></div><ShieldCheck size={18} /></div>
+                  <form onSubmit={(event) => { event.preventDefault(); void verifyAdminMfa(); }}>
+                    <label className="form-field"><span>6-digit authenticator code</span><input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} value={adminMfaCode} onChange={(event) => setAdminMfaCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
+                    <button className="button button--primary" type="submit" disabled={adminMfaBusy || adminMfaCode.length !== 6}>{adminMfaBusy && <LoaderCircle className="spin" size={15} />} Verify and continue</button>
+                  </form>
+                  <button className="text-button" type="button" onClick={() => setPage("settings")}>Set up or manage your authenticator in Settings</button>
+                  {adminMfaError && <p className="inline-notice inline-notice--error" role="alert">{adminMfaError}</p>}
+                </section>
+              )}
+              {!adminLoading && !adminOverview && (
+                <div className="inline-notice inline-notice--error" role="alert">
+                  {adminError || "Admin access is restricted to the configured owner account with a verified MFA session."}
+                  {adminError && <button type="button" onClick={() => void loadAdminOverview()}>Retry</button>}
+                </div>
+              )}
+            </section>
           )}
         </main>
       </div>

@@ -3708,6 +3708,94 @@ h3 {
   font-size: 15px;
 }
 
+.admin-overview {
+  display: grid;
+  gap: 20px;
+}
+
+.admin-overview__heading {
+  margin-bottom: 0;
+}
+
+.admin-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.admin-metrics .settings-section {
+  display: grid;
+  gap: 12px;
+  min-height: 104px;
+}
+
+.admin-metrics span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.admin-metrics strong {
+  color: var(--text-strong);
+  font-size: 24px;
+  font-weight: 650;
+}
+
+.admin-services {
+  padding: 18px 20px;
+}
+
+.admin-services .settings-service:last-child {
+  border-bottom: 0;
+}
+
+.mfa-setup,
+.mfa-setup form,
+.admin-mfa-challenge form {
+  display: grid;
+  gap: 14px;
+}
+
+.mfa-setup > p {
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.mfa-setup > img {
+  width: min(220px, 100%);
+  padding: 10px;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.mfa-setup code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--text-strong);
+  user-select: all;
+}
+
+.mfa-setup form,
+.admin-mfa-challenge form {
+  grid-template-columns: minmax(180px, 320px) auto;
+  align-items: end;
+  justify-content: start;
+}
+
+.admin-mfa-challenge > .text-button {
+  margin-top: 14px;
+}
+
+@media (max-width: 620px) {
+  .mfa-setup form,
+  .admin-mfa-challenge form {
+    grid-template-columns: 1fr;
+  }
+}
+
 .drop-overlay {
   position: fixed;
   z-index: 100;
