@@ -431,3 +431,100 @@
     transition: none;
   }
 }
+
+.customer-care__brand h2 {
+  font-size: 15px;
+}
+
+.customer-care,
+.customer-care__panel {
+  z-index: 75;
+}
+
+.customer-care__brand small {
+  font-size: 12px;
+}
+
+.customer-care__language select,
+.customer-care__icon-button {
+  min-height: 44px;
+}
+
+.customer-care__language select {
+  width: 82px;
+  font-size: 12px;
+}
+
+.customer-care__icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.customer-care__question,
+.customer-care__answer p {
+  font-size: 13px;
+}
+
+.customer-care__help-toggle {
+  min-height: 44px;
+  font-size: 12px;
+}
+
+.customer-care__topics {
+  max-height: 180px;
+  gap: 8px;
+}
+
+.customer-care__topics button {
+  min-height: 44px;
+  padding: 8px 9px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.customer-care__form input {
+  font-size: 14px;
+}
+
+.customer-care__privacy {
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+@media (max-width: 360px) {
+  .customer-care__header {
+    gap: 4px;
+    min-height: 80px;
+    padding-inline: 8px;
+  }
+
+  .customer-care__brand {
+    gap: 6px;
+  }
+
+  .customer-care__brand > span:last-child {
+    min-width: 0;
+  }
+
+  .customer-care__brand h2 {
+    font-size: 13px;
+  }
+
+  .customer-care__brand small {
+    font-size: 10px;
+  }
+
+  .customer-care__header-actions {
+    gap: 0;
+    flex: 0 0 auto;
+  }
+
+  .customer-care__language select {
+    width: 68px;
+  }
+
+  .customer-care__icon-button {
+    width: 40px;
+    height: 44px;
+  }
+}

@@ -292,3 +292,50 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.floating-assistant__title h2 {
+  font-family: Inter, "Segoe UI", sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.floating-assistant,
+.floating-assistant__panel {
+  z-index: 74;
+}
+
+.floating-assistant__actions .icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.floating-assistant__body .ai-workspace__header {
+  justify-content: flex-end;
+  padding-bottom: 10px;
+}
+
+.floating-assistant__body .ai-workspace__header > div {
+  display: none;
+}
+
+.floating-assistant__body .language-select > span {
+  font-size: 11px;
+}
+
+.floating-assistant__body .language-select select {
+  min-width: 94px;
+  height: 40px;
+  font-size: 12px;
+}
+
+.floating-assistant__body .ai-chat__form > label {
+  font-size: 12px;
+}
+
+.floating-assistant__body .ai-chat__form textarea {
+  font-size: 14px;
+}
+
+.floating-assistant__body .ai-chat__form .muted-copy {
+  font-size: 12px;
+}

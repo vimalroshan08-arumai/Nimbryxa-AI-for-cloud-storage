@@ -47,7 +47,7 @@ export default function AssistantDock({
             setActive(null);
           }}
           onClose={() => setActive(null)}
-          restoreFocusOnClose={active === null && !filesMinimized}
+          restoreFocusOnClose={active === null}
         />
       )}
       <CustomerCareAssistant

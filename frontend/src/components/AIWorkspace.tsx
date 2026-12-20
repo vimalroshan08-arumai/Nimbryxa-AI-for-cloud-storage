@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, LoaderCircle, Search, Send, Sparkles } from "lucide-react";
+import { LoaderCircle, Search, Send, MessageSquareText } from "lucide-react";
 import { askFiles, searchFiles, type SearchResult } from "../lib/api";
 
 type Props = {
@@ -23,7 +23,6 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
   const [language, setLanguage] = useState<"en" | "ta">("en");
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [semantic, setSemantic] = useState(false);
   const [searchState, setSearchState] = useState<"idle" | "loading" | "error">("idle");
   const [searchError, setSearchError] = useState("");
   const [searchRetry, setSearchRetry] = useState(0);
@@ -53,7 +52,6 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
       void searchFiles(token, term, controller.signal)
         .then((response) => {
           setResults(response.results);
-          setSemantic(response.semantic);
           setSearchState("idle");
         })
         .catch((error: unknown) => {
@@ -98,15 +96,15 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
     <section className="ai-workspace">
       <header className="ai-workspace__header">
         <div>
-          <h2>{mode === "search" ? "AI file search" : "Ask My Files"}</h2>
+          <h2>{mode === "search" ? "Search indexed files" : "Ask My Files"}</h2>
           <p>
             {mode === "search"
-              ? "Search indexed files in English or Tamil."
-              : "Answers use your indexed files and include source references."}
+              ? "Search indexed content in English or Tamil."
+              : "Answers use indexed files, with source references when available."}
           </p>
         </div>
         <label className="language-select">
-          <span>LANGUAGE</span>
+          <span>Language</span>
           <select value={language} onChange={(event) => setLanguage(event.target.value as "en" | "ta")}>
             <option value="en">English</option>
             <option value="ta">தமிழ்</option>
@@ -129,14 +127,14 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
           </label>
           <p className="ai-search__status" aria-live="polite">
             {searchState === "loading"
-              ? "Searching your indexed files…"
+              ? "Searching indexed files…"
               : searchState === "error"
                 ? searchError
                 : query.trim().length < 2
-                  ? "Search uses this workspace's Cloudflare Workers AI binding when configured."
+                  ? "Search by file name or describe what you remember."
                   : results.length
-                    ? `${results.length} matches · ${semantic ? "semantic search" : "keyword fallback"}`
-                    : "No matching indexed text found."}
+                    ? `${results.length} ${results.length === 1 ? "match" : "matches"}`
+                    : "No matches in indexed content."}
           </p>
           {searchState === "error" && (
             <button className="button button--secondary" type="button" onClick={() => setSearchRetry((value) => value + 1)}>
@@ -148,7 +146,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
               <article className="search-result" key={`${result.file_id}-${index}`}>
                 <div className="search-result__meta">
                   <span>{result.file_name}</span>
-                  {result.page_number && <span>PAGE {result.page_number}</span>}
+                  {result.page_number && <span>Page {result.page_number}</span>}
                 </div>
                 <p>{result.content}</p>
               </article>
@@ -156,7 +154,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
             {query.trim().length >= 2 && !results.length && searchState === "idle" && (
               <div className="empty-state">
                 <Search size={22} aria-hidden="true" />
-                <p>No indexed passages matched. Upload or index a document, image, or supported video first.</p>
+                <p>No indexed content matched. Upload a supported file and wait for it to be indexed.</p>
               </div>
             )}
           </div>
@@ -166,7 +164,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
           <div className="ai-chat__messages" aria-live="polite">
             {!messages.length && (
               <div className="empty-state">
-                <Sparkles size={24} aria-hidden="true" />
+                <MessageSquareText size={24} aria-hidden="true" />
                 <p>Ask a question about files you have indexed.</p>
               </div>
             )}
@@ -177,7 +175,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
                   <p>{message.answer}</p>
                   {message.sources.length > 0 && (
                     <div className="chat-sources">
-                      <span>SOURCES</span>
+                      <span>Sources</span>
                       {message.sources.map((source) => (
                         <span className="source-chip" key={`${source.file_id}-${source.index}`}>
                           [{source.index}] {source.file_name}{source.page_number ? ` · p. ${source.page_number}` : ""}
@@ -208,13 +206,10 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
                 Send question
               </button>
             </div>
-            <p className="muted-copy">Relevant excerpts are processed by Cloudflare Workers AI for this workspace.</p>
+            <p className="muted-copy">Answers use indexed documents from this workspace only.</p>
           </form>
         </div>
       )}
-      <a className="ai-workspace__footnote" href="https://developers.cloudflare.com/workers-ai/" target="_blank" rel="noreferrer">
-        AI inference runs through Cloudflare Workers AI <ArrowUpRight size={13} aria-hidden="true" />
-      </a>
     </section>
   );
 }

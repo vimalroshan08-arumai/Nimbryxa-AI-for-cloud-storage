@@ -32,8 +32,8 @@ const helpArticles: HelpArticle[] = [
   {
     question: { en: "How do I reset my password?", ta: "கடவுச்சொல்லை மீட்டமைப்பது எப்படி?" },
     answer: {
-      en: "On the Sign In screen, choose Forgot password?, enter your account email, and follow the reset link Supabase emails you. If it does not arrive, check your spam folder.",
-      ta: "Sign In திரையில் Forgot password? என்பதைத் தேர்ந்தெடுத்து, உங்கள் கணக்கு மின்னஞ்சலை உள்ளிட்டு, Supabase அனுப்பும் reset link-ஐப் பின்பற்றவும். மின்னஞ்சல் வரவில்லை என்றால் spam folder-ஐப் பார்க்கவும்.",
+      en: "On the Sign In screen, choose Forgot password?, enter your account email, and follow the link in the reset email. If it does not arrive, check your spam folder or request another reset email.",
+      ta: "Sign In திரையில் Forgot password? என்பதைத் தேர்ந்தெடுத்து, உங்கள் கணக்கு மின்னஞ்சலை உள்ளிடவும். கடவுச்சொல் மீட்டமைப்பு மின்னஞ்சலில் உள்ள இணைப்பைப் பின்பற்றவும். அது வரவில்லை என்றால் spam folder-ஐப் பார்க்கவும் அல்லது மீண்டும் கோரவும்.",
     },
   },
   {

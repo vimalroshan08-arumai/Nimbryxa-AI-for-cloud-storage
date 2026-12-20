@@ -33,7 +33,7 @@ describe("Nimbryxa Support assistant", () => {
     expect(screen.queryByRole("dialog", { name: "Nimbryxa Support" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open Nimbryxa Support" })).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Close AI assistant" }));
+    await user.click(screen.getByRole("button", { name: "Close Ask My Files" }));
     await user.click(screen.getByRole("button", { name: "Open Nimbryxa Support" }));
     expect(await screen.findByRole("dialog", { name: "Nimbryxa Support" })).toBeVisible();
   });

@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
-  BrainCircuit,
   ChevronDown,
+  Clock3,
   Download,
   FileSearch,
   FileText,
+  Folder,
+  Home,
   FolderTree,
   Image,
   Menu,
   MessageSquareText,
   Share2,
   ShieldCheck,
-  Sparkles,
+  Trash2,
+  Upload,
   Volume2,
   X,
   type LucideIcon,
@@ -28,8 +31,8 @@ type Props = {
 
 const features: Array<{ title: string; description: string; icon: LucideIcon }> = [
   {
-    title: "Keep documents in private storage",
-    description: "Files live in a private Supabase Storage bucket with user-scoped access.",
+    title: "Keep files private",
+    description: "Store documents in a private workspace tied to your account.",
     icon: ShieldCheck,
   },
   {
@@ -38,8 +41,8 @@ const features: Array<{ title: string; description: string; icon: LucideIcon }> 
     icon: FileSearch,
   },
   {
-    title: "Ask indexed documents",
-    description: "Get answers grounded in retrieved passages, with file names and page references.",
+    title: "Ask My Files",
+    description: "Get answers from indexed content, with source references when available.",
     icon: MessageSquareText,
   },
   {
@@ -48,8 +51,8 @@ const features: Array<{ title: string; description: string; icon: LucideIcon }> 
     icon: FileText,
   },
   {
-    title: "Review category suggestions",
-    description: "See category and folder suggestions, then choose whether to apply them.",
+    title: "Review suggestions",
+    description: "Choose whether to apply category and folder suggestions for your files.",
     icon: FolderTree,
   },
   {
@@ -59,12 +62,12 @@ const features: Array<{ title: string; description: string; icon: LucideIcon }> 
   },
   {
     title: "Share read-only links",
-    description: "Create expiring links for a file and revoke them from your workspace.",
+    description: "Create expiring download links and revoke access from your workspace.",
     icon: Share2,
   },
   {
-    title: "Preview and organize files",
-    description: "Create folders, rename and move items, and preview supported text, image, and PDF files.",
+    title: "Preview and organize",
+    description: "Create folders, rename and move items, and preview supported files.",
     icon: Image,
   },
 ];
@@ -75,12 +78,12 @@ const steps = [
     description: "Sign up with email and password, then verify your email before signing in.",
   },
   {
-    title: "Upload your documents",
+    title: "Upload and organize",
     description: "Add files to your private workspace and organize them into folders.",
   },
   {
     title: "Search, summarize, and ask",
-    description: "Use indexed documents and media descriptions to find passages, create summaries, and ask questions.",
+    description: "Search indexed content, create summaries, and ask questions about your files.",
   },
 ];
 
@@ -119,47 +122,46 @@ function ProductPreview() {
     <div
       className="home-preview"
       role="img"
-      aria-label="Product preview of the Nimbryxa dashboard, showing an empty file workspace and Ask My Files."
+      aria-label="Sample workspace preview. It contains no user files or personal data."
     >
       <div className="home-preview__topline">
         <span className="home-preview__window-dots" aria-hidden="true"><i /><i /><i /></span>
-        <span>Product preview</span>
-        <span className="home-preview__private"><ShieldCheck size={13} aria-hidden="true" /> Private workspace</span>
+        <span className="home-preview__sample">Sample workspace</span>
       </div>
       <div className="home-preview__app">
         <aside className="home-preview__sidebar">
           <img src="/brand/logo-horizontal-dark.svg" alt="" />
-          <div className="home-preview__nav-item home-preview__nav-item--active">Overview</div>
-          <div className="home-preview__nav-item">All files</div>
-          <div className="home-preview__nav-item">Recent</div>
-          <div className="home-preview__nav-item">Shared links</div>
-          <div className="home-preview__nav-label">INTELLIGENCE</div>
-          <div className="home-preview__nav-item"><FileSearch size={14} aria-hidden="true" /> AI Search</div>
-          <div className="home-preview__nav-item"><MessageSquareText size={14} aria-hidden="true" /> Ask My Files</div>
-          <div className="home-preview__nav-item">Trash</div>
+          <div className="home-preview__nav-item home-preview__nav-item--active"><Home size={14} aria-hidden="true" />Home</div>
+          <div className="home-preview__nav-item"><Folder size={14} aria-hidden="true" />My files</div>
+          <div className="home-preview__nav-item"><Clock3 size={14} aria-hidden="true" />Recent</div>
+          <div className="home-preview__nav-item"><Share2 size={14} aria-hidden="true" />Shared links</div>
+          <div className="home-preview__nav-item"><FileSearch size={14} aria-hidden="true" />AI Search</div>
+          <div className="home-preview__nav-item"><MessageSquareText size={14} aria-hidden="true" />Ask My Files</div>
+          <div className="home-preview__nav-item"><Trash2 size={14} aria-hidden="true" />Trash</div>
         </aside>
         <div className="home-preview__workspace">
+          <div className="home-preview__toolbar">
+            <div className="home-preview__search"><FileSearch size={14} aria-hidden="true" />Search files</div>
+            <span className="home-preview__upload"><Upload size={13} aria-hidden="true" />Upload</span>
+          </div>
           <div className="home-preview__heading">
             <div>
-              <span className="home-preview__eyebrow">YOUR WORKSPACE</span>
               <h2>Your files</h2>
-              <p>Manage and find files in your private workspace.</p>
+              <p>Folders and recent files, all in one place.</p>
             </div>
-            <span className="home-preview__ready"><span /> Ready for your files</span>
           </div>
           <div className="home-preview__content">
             <div className="home-preview__empty">
-              <span className="home-preview__empty-icon"><FileText size={21} aria-hidden="true" /></span>
-              <strong>Your documents will appear here</strong>
-              <span>Upload files to start organizing your workspace.</span>
+              <span className="home-preview__empty-icon"><Folder size={21} aria-hidden="true" /></span>
+              <strong>Your workspace is ready</strong>
+              <span>Upload your first file to get started.</span>
             </div>
             <div className="home-preview__ask">
-              <div className="home-preview__ask-title"><Sparkles size={15} aria-hidden="true" /><strong>Ask My Files</strong></div>
-              <p>Ask a question about documents you have indexed.</p>
+              <div className="home-preview__ask-title"><MessageSquareText size={15} aria-hidden="true" /><strong>Ask My Files</strong></div>
+              <p>Ask questions about your indexed files.</p>
               <div className="home-preview__ask-input"><span>Ask about your documents</span><ArrowRight size={14} aria-hidden="true" /></div>
             </div>
           </div>
-          <div className="home-preview__footer"><span><ShieldCheck size={13} aria-hidden="true" /> Files are private by default</span><span>AI tools use indexed documents</span></div>
         </div>
       </div>
     </div>
@@ -227,10 +229,9 @@ export default function PublicHome({ onGetStarted, onSignIn, onOpenAssistant }: 
         <section className="public-home__hero" id="top" aria-labelledby="home-title">
           <div className="public-home__hero-inner">
             <div className="public-home__hero-copy">
-              <p className="public-home__eyebrow"><span /> AI-assisted cloud file storage</p>
-              <h1 id="home-title"><span>Your Files.</span><span>Your Intelligence.</span></h1>
+              <h1 id="home-title">Your files, easier to find.</h1>
               <p className="public-home__lead">
-                Store files privately, then search, summarize, and ask questions about indexed documents in English or Tamil.
+                Keep documents in a private workspace. Search indexed content, create summaries, and ask questions in English or Tamil.
               </p>
               <div className="public-home__hero-actions">
                 <button className="public-home__button public-home__button--primary public-home__button--large" type="button" onClick={onGetStarted}>
@@ -238,7 +239,7 @@ export default function PublicHome({ onGetStarted, onSignIn, onOpenAssistant }: 
                 </button>
                 <button className="public-home__button public-home__button--secondary public-home__button--large" type="button" onClick={onSignIn}>Sign In</button>
               </div>
-              <div className="public-home__hero-note"><ShieldCheck size={15} aria-hidden="true" /> Private cloud storage</div>
+              <div className="public-home__hero-note"><ShieldCheck size={15} aria-hidden="true" /> Private by default</div>
             </div>
             <ProductPreview />
           </div>
@@ -247,9 +248,8 @@ export default function PublicHome({ onGetStarted, onSignIn, onOpenAssistant }: 
         <section className="public-home__section public-home__features" id="features" aria-labelledby="features-title">
           <div className="public-home__section-inner">
             <div className="public-home__section-heading">
-              <p className="public-home__eyebrow">Storage and intelligence</p>
-              <h2 id="features-title">Work with every document</h2>
-              <p>One private workspace for file management and document tools.</p>
+              <h2 id="features-title">Your files, all in one place</h2>
+              <p>Organize your workspace, then use document tools when you need them.</p>
             </div>
             <div className="public-home__feature-grid">
               {features.map(({ title, description, icon: Icon }) => (
@@ -266,15 +266,12 @@ export default function PublicHome({ onGetStarted, onSignIn, onOpenAssistant }: 
         <section className="public-home__section public-home__steps" id="how-it-works" aria-labelledby="steps-title">
           <div className="public-home__section-inner">
             <div className="public-home__section-heading">
-              <p className="public-home__eyebrow">A clear workflow</p>
-              <h2 id="steps-title">From upload to an answer</h2>
-              <p>Your files stay in your account while you organize and work with them.</p>
+              <h2 id="steps-title">A simple way to get started</h2>
+              <p>Bring your files together and find more ways to work with them.</p>
             </div>
             <div className="public-home__steps-grid">
-              {steps.map(({ title, description }, index) => (
+              {steps.map(({ title, description }) => (
                 <article className="public-home__step" key={title}>
-                  <span className="public-home__step-number">0{index + 1}</span>
-                  <div className="public-home__step-rule" aria-hidden="true" />
                   <h3>{title}</h3>
                   <p>{description}</p>
                 </article>
@@ -286,27 +283,15 @@ export default function PublicHome({ onGetStarted, onSignIn, onOpenAssistant }: 
         <section className="public-home__section public-home__assistant" id="assistant" aria-labelledby="assistant-title">
           <div className="public-home__assistant-inner">
             <div className="public-home__assistant-copy">
-              <p className="public-home__eyebrow"><BrainCircuit size={15} aria-hidden="true" /> Ask My Files</p>
-              <h2 id="assistant-title">Get answers from your documents</h2>
-              <p>Ask in English or Tamil. Answers use relevant indexed passages and cite the source files and pages.</p>
+              <h2 id="assistant-title">Ask My Files about your documents</h2>
+              <p>Ask in English or Tamil. Answers are grounded in indexed content, with source references when available.</p>
               <div className="public-home__questions" aria-label="Example questions">
                 <p>“Find my January project report”</p>
                 <p lang="ta">“என்னுடைய project report எங்கே இருக்கு?”</p>
               </div>
               <button className="public-home__button public-home__button--primary" type="button" onClick={onOpenAssistant}>
-                Open AI Assistant <ArrowRight size={16} aria-hidden="true" />
+                Open Ask My Files <ArrowRight size={16} aria-hidden="true" />
               </button>
-            </div>
-            <div className="public-home__assistant-panel" aria-label="Ask My Files interface preview">
-              <div className="public-home__assistant-panel-head">
-                <span className="public-home__assistant-mark"><Sparkles size={17} aria-hidden="true" /></span>
-                <div><strong>Ask My Files</strong><span>Answers from your indexed documents</span></div>
-              </div>
-              <div className="public-home__assistant-empty">
-                <MessageSquareText size={24} aria-hidden="true" />
-                <p>Your answers and source references appear here after you ask about your files.</p>
-              </div>
-              <div className="public-home__assistant-field"><span>Ask about your documents</span><span className="public-home__assistant-send"><ArrowRight size={15} aria-hidden="true" /></span></div>
             </div>
           </div>
         </section>
@@ -314,8 +299,7 @@ export default function PublicHome({ onGetStarted, onSignIn, onOpenAssistant }: 
         <section className="public-home__close" aria-labelledby="close-title">
           <div className="public-home__close-inner">
             <div>
-              <p className="public-home__eyebrow">Nimbryxa AI</p>
-              <h2 id="close-title">Ready to organize your files?</h2>
+              <h2 id="close-title">Make space for what matters.</h2>
               <p>Start with a verified account and a private workspace for your documents.</p>
             </div>
             <div className="public-home__close-actions">

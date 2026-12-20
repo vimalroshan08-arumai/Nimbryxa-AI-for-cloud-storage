@@ -11,6 +11,7 @@ const authMocks = vi.hoisted(() => ({
   resend: vi.fn(),
   resetPasswordForEmail: vi.fn(),
   updateUser: vi.fn(),
+  listFactors: vi.fn(),
   callback: undefined as ((event: string, session: unknown) => void) | undefined,
 }));
 
@@ -36,6 +37,7 @@ vi.mock("./lib/api", async (importOriginal) => {
         resend: authMocks.resend,
         resetPasswordForEmail: authMocks.resetPasswordForEmail,
         updateUser: authMocks.updateUser,
+        mfa: { listFactors: authMocks.listFactors },
         onAuthStateChange: (callback: (event: string, session: unknown) => void) => {
           authMocks.callback = callback;
           return { data: { subscription: { unsubscribe: vi.fn() } } };
@@ -68,14 +70,14 @@ const createdSession = {
 
 async function openSignIn() {
   render(<App />);
-  await screen.findByRole("heading", { name: /Your Files/ });
+  await screen.findByRole("heading", { name: /Your files, easier to find/ });
   await userEvent.setup().click(screen.getAllByRole("button", { name: "Sign In" })[0]);
   await screen.findByRole("heading", { name: "Welcome back" });
 }
 
 async function openRegistration() {
   render(<App />);
-  await screen.findByRole("heading", { name: /Your Files/ });
+  await screen.findByRole("heading", { name: /Your files, easier to find/ });
   await userEvent.setup().click(screen.getAllByRole("button", { name: "Get Started Free" })[0]);
   await screen.findByRole("heading", { name: "Create your account" });
 }
@@ -102,6 +104,7 @@ beforeEach(() => {
     error: null,
   });
   authMocks.resend.mockResolvedValue({ error: null });
+  authMocks.listFactors.mockResolvedValue({ data: { all: [], totp: [] }, error: null });
   apiMocks.listFiles.mockResolvedValue({ items: [], nextCursor: null });
   apiMocks.listFolders.mockResolvedValue({ items: [] });
   apiMocks.listShares.mockResolvedValue({ items: [] });
@@ -121,8 +124,8 @@ describe("Supabase email verification authentication", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: /Your Files/ })).toBeVisible();
-    expect(screen.getByText("Product preview")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: /Your files, easier to find/ })).toBeVisible();
+    expect(screen.getByText("Sample workspace")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open Ask My Files assistant" })).not.toBeInTheDocument();
 
     await user.click(screen.getAllByRole("button", { name: "Get Started Free" })[0]);
@@ -138,8 +141,8 @@ describe("Supabase email verification authentication", () => {
     });
 
     render(<App />);
-    await screen.findByRole("heading", { name: /Your Files/ });
-    await user.click(screen.getByRole("button", { name: "Open AI Assistant" }));
+    await screen.findByRole("heading", { name: /Your files, easier to find/ });
+    await user.click(screen.getByRole("button", { name: "Open Ask My Files" }));
 
     expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeVisible();
     expect(new URLSearchParams(window.location.search).get("assistant")).toBe("1");
@@ -151,6 +154,9 @@ describe("Supabase email verification authentication", () => {
 
     expect(await screen.findByLabelText("Ask a question")).toBeVisible();
     expect(screen.getByLabelText("Floating Ask My Files assistant")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Minimize Ask My Files" }));
+    await user.click(await screen.findByRole("button", { name: "Restore Ask My Files" }));
+    expect(screen.getByLabelText("Floating Ask My Files assistant")).toBeVisible();
   });
 
   it("only offers native files from a published release", async () => {
@@ -158,7 +164,7 @@ describe("Supabase email verification authentication", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 404, ok: false }));
     render(<App />);
 
-    await screen.findByRole("heading", { name: /Your Files/ });
+    await screen.findByRole("heading", { name: /Your files, easier to find/ });
     await user.click(screen.getAllByText("Download App")[0]);
     await user.click(screen.getByRole("button", { name: /Download for Windows/ }));
 

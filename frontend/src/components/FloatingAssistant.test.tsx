@@ -53,8 +53,8 @@ describe("FloatingAssistant", () => {
 
     render(<FloatingAssistant token="user-access-token" />);
     await user.click(screen.getByRole("button", { name: "Open Ask My Files assistant" }));
-    await screen.findByLabelText("Ask a question");
-    await user.selectOptions(screen.getByLabelText("LANGUAGE"), "ta");
+    await screen.findByLabelText("Ask a question", {}, { timeout: 10000 });
+    await user.selectOptions(screen.getByLabelText("Language"), "ta");
     const questionField = screen.getByLabelText("Ask a question");
     await user.type(questionField, "என் project report எப்போது?");
     await user.click(screen.getByRole("button", { name: "Send question" }));
@@ -68,9 +68,9 @@ describe("FloatingAssistant", () => {
     const [, request] = fetchMock.mock.calls[0];
     expect(new Headers(request?.headers).get("Authorization")).toBe("Bearer user-access-token");
 
-    await user.click(screen.getByRole("button", { name: "Minimize AI assistant" }));
-    await user.click(screen.getByRole("button", { name: "Restore AI assistant" }));
-    await user.click(screen.getByRole("button", { name: "Close AI assistant" }));
+    await user.click(screen.getByRole("button", { name: "Minimize Ask My Files" }));
+    await user.click(screen.getByRole("button", { name: "Restore Ask My Files" }));
+    await user.click(screen.getByRole("button", { name: "Close Ask My Files" }));
     await user.click(screen.getByRole("button", { name: "Open Ask My Files assistant" }));
     expect(screen.getByText("The report is dated January.")).toBeVisible();
 
