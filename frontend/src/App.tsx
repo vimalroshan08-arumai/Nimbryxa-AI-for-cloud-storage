@@ -311,12 +311,14 @@ function AuthScreen({
   const [verificationEmail, setVerificationEmail] = useState(initialVerificationEmail);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [resending, setResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [error, setError] = useState(verificationError);
   const [notice, setNotice] = useState(verificationNotice);
   const submitInProgress = useRef(false);
   const resendInProgress = useRef(false);
+  const googleSignInInProgress = useRef(false);
   const emailRedirectTo = `${window.location.origin}/auth/callback${returnAssistantOnAuth ? "?assistant=1" : ""}`;
 
   useEffect(() => {
@@ -431,6 +433,30 @@ function AuthScreen({
     }
   }
 
+  async function continueWithGoogle() {
+    if (!supabase || googleSignInInProgress.current || busy) return;
+    googleSignInInProgress.current = true;
+    setGoogleBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const redirectTo = new URL("/", window.location.origin);
+      if (returnAssistantOnAuth) redirectTo.searchParams.set("assistant", "1");
+      const { error: oauthError } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: redirectTo.toString(),
+          queryParams: { prompt: "select_account" },
+        },
+      });
+      if (oauthError) throw oauthError;
+    } catch (reason) {
+      setError(authErrorMessage(reason));
+      googleSignInInProgress.current = false;
+      setGoogleBusy(false);
+    }
+  }
+
   const verificationView = mode === "verify";
 
   return (
@@ -469,6 +495,29 @@ function AuthScreen({
               </button>
             </div>
           ) : (
+            <>
+            {mode === "login" && !recovery && (
+              <>
+                <button
+                  className="button button--google button--wide"
+                  type="button"
+                  onClick={() => void continueWithGoogle()}
+                  disabled={googleBusy || busy}
+                  aria-label="Continue with Google"
+                >
+                  {googleBusy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : (
+                    <svg className="button--google__icon" viewBox="0 0 18 18" aria-hidden="true">
+                      <path fill="#4285F4" d="M17.64 9.2c0-.57-.05-1.12-.15-1.65H9v3.12h4.84a4.14 4.14 0 0 1-1.8 2.72v2.27h2.92c1.71-1.57 2.68-3.88 2.68-6.46Z" />
+                      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.16l-2.92-2.27c-.81.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.71H.96v2.34A9 9 0 0 0 9 18Z" />
+                      <path fill="#FBBC05" d="M3.97 10.72A5.4 5.4 0 0 1 3.69 9c0-.6.1-1.18.28-1.72V4.94H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.06l3.01-2.34Z" />
+                      <path fill="#EA4335" d="M9 3.57c1.32 0 2.5.45 3.43 1.35l2.57-2.57A8.6 8.6 0 0 0 9 0a9 9 0 0 0-8.04 4.94l3.01 2.34C4.68 5.15 6.66 3.57 9 3.57Z" />
+                    </svg>
+                  )}
+                  <span>{googleBusy ? "Connecting to Google…" : "Continue with Google"}</span>
+                </button>
+                <div className="auth-form__divider" aria-hidden="true"><span>or continue with email</span></div>
+              </>
+            )}
             <form onSubmit={(event) => void submit(event)}>
               {mode !== "reset" || !recovery ? (
                 <label className="form-field">
@@ -492,11 +541,12 @@ function AuthScreen({
               ) : null}
               {error && <p className="inline-notice inline-notice--error" role="alert">{error}</p>}
               {notice && <p className="inline-notice inline-notice--success" role="status">{notice}</p>}
-              <button className="button button--primary button--wide" type="submit" disabled={busy}>
+              <button className="button button--primary button--wide" type="submit" disabled={busy || googleBusy}>
                 {busy && <LoaderCircle className="spin" size={16} />}
                 {mode === "register" ? "Create account" : mode === "reset" ? recovery ? "Update password" : "Send reset link" : "Sign in"}
               </button>
             </form>
+            </>
           )}
           {!recovery && (
             <div className="auth-form__links">

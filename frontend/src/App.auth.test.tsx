@@ -7,6 +7,7 @@ const authMocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   signUp: vi.fn(),
   signInWithPassword: vi.fn(),
+  signInWithOAuth: vi.fn(),
   signOut: vi.fn(),
   resend: vi.fn(),
   resetPasswordForEmail: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("./lib/api", async (importOriginal) => {
         getSession: authMocks.getSession,
         signUp: authMocks.signUp,
         signInWithPassword: authMocks.signInWithPassword,
+        signInWithOAuth: authMocks.signInWithOAuth,
         signOut: authMocks.signOut,
         resend: authMocks.resend,
         resetPasswordForEmail: authMocks.resetPasswordForEmail,
@@ -103,6 +105,7 @@ beforeEach(() => {
     data: { user: createdSession.user, session: null },
     error: null,
   });
+  authMocks.signInWithOAuth.mockResolvedValue({ error: null });
   authMocks.resend.mockResolvedValue({ error: null });
   authMocks.listFactors.mockResolvedValue({ data: { all: [], totp: [] }, error: null });
   apiMocks.listFiles.mockResolvedValue({ items: [], nextCursor: null });
@@ -120,6 +123,33 @@ afterEach(() => {
 });
 
 describe("Supabase email verification authentication", () => {
+  it("starts Google OAuth with account selection and returns to the app root", async () => {
+    const user = userEvent.setup();
+    await openSignIn();
+
+    await user.click(screen.getByRole("button", { name: "Continue with Google" }));
+
+    expect(authMocks.signInWithOAuth).toHaveBeenCalledWith({
+      provider: "google",
+      options: {
+        redirectTo: `${window.location.origin}/`,
+        queryParams: { prompt: "select_account" },
+      },
+    });
+    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeDisabled();
+  });
+
+  it("shows a Google OAuth error and allows another attempt", async () => {
+    const user = userEvent.setup();
+    authMocks.signInWithOAuth.mockResolvedValueOnce({ error: new Error("OAuth provider is not enabled") });
+    await openSignIn();
+
+    await user.click(screen.getByRole("button", { name: "Continue with Google" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("OAuth provider is not enabled");
+    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
+  });
+
   it("shows the public homepage first and routes its primary actions", async () => {
     const user = userEvent.setup();
     render(<App />);

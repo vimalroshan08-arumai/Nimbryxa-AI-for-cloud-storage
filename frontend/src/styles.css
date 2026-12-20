@@ -2539,6 +2539,49 @@ h3 {
   gap: 15px;
 }
 
+.button--google {
+  min-height: 44px;
+  justify-content: center;
+  gap: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.button--google:hover:not(:disabled) {
+  border-color: var(--muted-strong);
+  background: var(--surface-raised);
+}
+
+.button--google:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.button--google__icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.auth-form__divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 17px 0;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: center;
+}
+
+.auth-form__divider::before,
+.auth-form__divider::after {
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+  content: "";
+}
+
 .form-field small {
   color: var(--muted);
   font-size: 9px;
