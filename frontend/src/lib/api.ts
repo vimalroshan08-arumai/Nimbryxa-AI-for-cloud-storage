@@ -53,6 +53,7 @@ export interface FilePage {
 export interface StorageUsage {
   file_count: number;
   storage_bytes: number;
+  storage_limit_bytes: number;
   trash_count?: number;
   folder_count?: number;
   indexed_count?: number;
@@ -191,7 +192,13 @@ export function listShares(token: string): Promise<{ items: ShareRecord[] }> {
 
 export async function getStorageUsage(token: string): Promise<StorageUsage> {
   const usage = await requestJson<StorageUsage>("/api/storage-usage", token);
-  if (!usage || !Number.isFinite(usage.file_count) || !Number.isFinite(usage.storage_bytes)) {
+  if (
+    !usage ||
+    !Number.isFinite(usage.file_count) ||
+    !Number.isFinite(usage.storage_bytes) ||
+    !Number.isFinite(usage.storage_limit_bytes) ||
+    usage.storage_limit_bytes <= 0
+  ) {
     throw new RequestError("Storage usage returned an invalid response.", 502);
   }
   return usage;
@@ -436,6 +443,10 @@ export async function uploadStorageObject(
           return undefined;
         }
       })();
+      if (message && /row-level security policy/i.test(message)) {
+        reject(new Error("The upload was blocked by a storage limit or permission. Check Storage overview, and permanently delete files in Trash if space is full."));
+        return;
+      }
       reject(new Error(message ?? `Storage upload failed (${xhr.status}).`));
     });
     xhr.addEventListener("error", () => reject(new Error("Storage upload failed. Check your connection and retry.")));

@@ -92,6 +92,7 @@ const SUPPORT_KNOWLEDGE = `Nimbryxa AI product guidance:
 - To share, open a file's actions menu in My files, choose Create share link, select an expiry, and create its read-only download link. Owners can revoke links from Shared links.
 - To reset a password, choose Forgot password? on the Sign In screen, enter the account email, and follow the Supabase reset email. Check spam if needed.
 - Ask My Files answers questions from indexed document passages and includes filenames and page references when available. It cannot answer from documents that have not been indexed.
+- Each account has 2 GB of private storage. Files in Trash still count toward the limit until permanently deleted; open Storage in the sidebar to review usage.
 - Files remain stored if AI processing is unavailable.
 - Install the web app with the browser's install option when available. On iPhone or iPad, use Safari Share > Add to Home Screen. Native downloads are available only when a real release is published; otherwise the download menu says Coming soon.
 - No customer support email or phone channel is configured.`;
@@ -734,6 +735,7 @@ app.get("/api/storage-usage", authMiddleware, async (c) => {
   const usage = z.array(z.object({
     file_count: z.number().nonnegative(),
     storage_bytes: z.number().nonnegative(),
+    storage_limit_bytes: z.number().positive(),
     trash_count: z.number().nonnegative().optional(),
     folder_count: z.number().nonnegative().optional(),
     indexed_count: z.number().nonnegative().optional(),

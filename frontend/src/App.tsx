@@ -617,7 +617,7 @@ function NewMenu({ onUpload, onCreateFolder, className = "" }: {
   );
 }
 
-function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, filesAssistantMinimized, onRestoreFilesAssistant, theme, toggleTheme, usage, trashCount, userEmail, isAdmin, onSignOut, onDownload, onUpload, onCreateFolder }: {
+function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, filesAssistantMinimized, onRestoreFilesAssistant, theme, toggleTheme, usage, trashCount, userEmail, isAdmin, onSignOut, onDownload, onUpload, onCreateFolder, onStorageOverview }: {
   page: PageId;
   setPage: (page: PageId) => void;
   open: boolean;
@@ -636,6 +636,7 @@ function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, f
   onDownload: () => void;
   onUpload: () => void;
   onCreateFolder: () => void;
+  onStorageOverview: () => void;
 }) {
   const initials = userEmail.slice(0, 1).toUpperCase() || "U";
   const sidebarRef = useRef<HTMLElement>(null);
@@ -756,11 +757,22 @@ function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, f
               <ChevronRight size={15} aria-hidden="true" />
             </button>
           )}
-          <div className="sidebar-storage" title={collapsed ? `Storage used: ${usage ? formatBytes(usage.storage_bytes) : "unavailable"}` : undefined}>
-            <div className="sidebar-storage__label"><HardDrive size={15} aria-hidden="true" /><span>Storage used</span></div>
-            <strong>{usage ? formatBytes(usage.storage_bytes) : "—"}</strong>
-            <span>{usage ? "Across your active files" : "Usage unavailable"}</span>
-          </div>
+          <button
+            className="sidebar-storage"
+            type="button"
+            onClick={onStorageOverview}
+            aria-label="Open storage overview"
+            title={collapsed ? `Storage overview: ${usage ? `${formatBytes(usage.storage_bytes)} of ${formatBytes(usage.storage_limit_bytes)} used` : "usage unavailable"}` : undefined}
+          >
+            <span className="sidebar-storage__label"><HardDrive size={15} aria-hidden="true" /><span>Storage</span></span>
+            <strong>{usage ? `${formatBytes(usage.storage_bytes)} of ${formatBytes(usage.storage_limit_bytes)}` : "—"}</strong>
+            {usage ? (
+              <span className="sidebar-storage__meter" aria-hidden="true">
+                <span style={{ width: `${Math.min(100, usage.storage_bytes / usage.storage_limit_bytes * 100)}%` }} />
+              </span>
+            ) : null}
+            <span>{usage ? "Storage overview" : "Usage unavailable"}</span>
+          </button>
           <button className="nav-link" type="button" aria-label={collapsed ? `Switch to ${theme === "dark" ? "light" : "dark"} theme` : undefined} title={collapsed ? `Switch to ${theme === "dark" ? "light" : "dark"} theme` : undefined} onClick={toggleTheme}>
             {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
             <span>Switch to {theme === "dark" ? "light" : "dark"} theme</span>
@@ -942,6 +954,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [shares, setShares] = useState<ShareRecord[]>([]);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
+  const [storageOverviewOpen, setStorageOverviewOpen] = useState(false);
   const [adminOverview, setAdminOverview] = useState<AdminOverview | null>(null);
   const [adminAccess, setAdminAccess] = useState<"unknown" | "owner" | "mfa-required" | "none">("unknown");
   const [adminLoading, setAdminLoading] = useState(false);
@@ -1511,6 +1524,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   async function handleUploads(fileList: FileList | null) {
     if (!fileList?.length) return;
     const candidates = Array.from(fileList);
+    let storageBytes = usage?.storage_bytes;
     for (const file of candidates) {
       const id = crypto.randomUUID();
       const updateUpload = (patch: Partial<UploadItem>) => {
@@ -1523,6 +1537,11 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       if (file.size > getConfiguredMaxUploadBytes()) {
         updateUpload({ status: "error", message: `Exceeds ${formatBytes(getConfiguredMaxUploadBytes())} upload limit.` });
         notify("error", `${file.name} exceeds the configured upload limit.`);
+        continue;
+      }
+      if (usage && storageBytes !== undefined && file.size > usage.storage_limit_bytes - storageBytes) {
+        updateUpload({ status: "error", message: "Not enough storage space. Permanently delete files in Trash to free space." });
+        notify("error", `${file.name} exceeds the remaining storage space. Permanently delete files in Trash to free space.`);
         continue;
       }
       const mimeType = fileMimeType(file.name, file.type);
@@ -1557,6 +1576,10 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           });
           updateUpload({ progress: 100, status: "done", message: "Stored securely." });
           await writeLog("upload", created.file.id, { name: file.name, size_bytes: file.size });
+          if (storageBytes !== undefined) {
+            storageBytes += file.size;
+            setUsage((current) => current ? { ...current, storage_bytes: current.storage_bytes + file.size, file_count: current.file_count + 1 } : current);
+          }
           if (isIndexable(uploadFile)) {
             try {
               let result: { indexed: number; cached: boolean; mode?: "keyword" } | undefined;
@@ -1693,6 +1716,10 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         onCreateFolder={() => {
           setMobileNavOpen(false);
           openDialog("folder");
+        }}
+        onStorageOverview={() => {
+          setMobileNavOpen(false);
+          setStorageOverviewOpen(true);
         }}
       />
       <div className="workspace">
@@ -2049,6 +2076,42 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               </div>
             </form>
           )}
+        </DialogFrame>
+      )}
+
+      {storageOverviewOpen && usage && (
+        <DialogFrame title="Storage overview" className="storage-overview-dialog" onClose={() => setStorageOverviewOpen(false)}>
+          <div className="dialog-content storage-overview">
+            <p>Your private workspace has {formatBytes(usage.storage_limit_bytes)} of storage. Files in Trash still use space until permanently deleted.</p>
+            <div
+              className="storage-overview__meter"
+              role="progressbar"
+              aria-label="Storage used"
+              aria-valuemin={0}
+              aria-valuemax={usage.storage_limit_bytes}
+              aria-valuenow={Math.min(usage.storage_bytes, usage.storage_limit_bytes)}
+              aria-valuetext={`${formatBytes(usage.storage_bytes)} of ${formatBytes(usage.storage_limit_bytes)} used`}
+            >
+              <span style={{ width: `${Math.min(100, usage.storage_bytes / usage.storage_limit_bytes * 100)}%` }} />
+            </div>
+            <dl className="storage-overview__facts">
+              <div><dt>Used</dt><dd>{formatBytes(usage.storage_bytes)}</dd></div>
+              <div><dt>Available</dt><dd>{formatBytes(Math.max(0, usage.storage_limit_bytes - usage.storage_bytes))}</dd></div>
+              <div><dt>Storage limit</dt><dd>{formatBytes(usage.storage_limit_bytes)}</dd></div>
+            </dl>
+            {usage.trash_count ? (
+              <button
+                className="button button--secondary storage-overview__trash"
+                type="button"
+                onClick={() => {
+                  setStorageOverviewOpen(false);
+                  setPage("trash");
+                }}
+              >
+                <Trash2 size={15} aria-hidden="true" /> Review Trash
+              </button>
+            ) : null}
+          </div>
         </DialogFrame>
       )}
 

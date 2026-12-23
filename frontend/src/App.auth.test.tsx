@@ -111,7 +111,11 @@ beforeEach(() => {
   apiMocks.listFiles.mockResolvedValue({ items: [], nextCursor: null });
   apiMocks.listFolders.mockResolvedValue({ items: [] });
   apiMocks.listShares.mockResolvedValue({ items: [] });
-  apiMocks.getStorageUsage.mockResolvedValue({ file_count: 0, storage_bytes: 0 });
+  apiMocks.getStorageUsage.mockResolvedValue({
+    file_count: 0,
+    storage_bytes: 0,
+    storage_limit_bytes: 2 * 1024 * 1024 * 1024,
+  });
   apiMocks.getHealth.mockResolvedValue({ status: "ok", aiConfigured: false, redisRateLimit: false });
 });
 
@@ -453,6 +457,30 @@ describe("Supabase email verification authentication", () => {
       createdSession.access_token,
       expect.objectContaining({ folderId: "folder-1" }),
     );
+  });
+
+  it("opens the storage overview from the sidebar and links to Trash", async () => {
+    const user = userEvent.setup();
+    authMocks.getSession.mockResolvedValue({ data: { session: createdSession }, error: null });
+    apiMocks.getStorageUsage.mockResolvedValue({
+      file_count: 3,
+      storage_bytes: 512 * 1024 * 1024,
+      storage_limit_bytes: 2 * 1024 * 1024 * 1024,
+      trash_count: 1,
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Your files" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open storage overview" }));
+
+    expect(await screen.findByRole("dialog", { name: "Storage overview" })).toBeVisible();
+    expect(screen.getByText("512 MB")).toBeVisible();
+    expect(screen.getByText("1.5 GB")).toBeVisible();
+    expect(screen.getByText("2 GB")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Review Trash" }));
+    expect(await screen.findByRole("heading", { name: "Trash" })).toBeVisible();
   });
 
   it("opens the same real-release download dialog from profile and Settings", async () => {

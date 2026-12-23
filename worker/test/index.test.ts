@@ -34,6 +34,7 @@ describe("Worker API", () => {
       expect(url.pathname).toBe("/rest/v1/rpc/get_storage_usage");
       return new Response(JSON.stringify([{
         file_count: 3, storage_bytes: 2048, trash_count: 0, folder_count: 2, indexed_count: 1,
+        storage_limit_bytes: 2147483648,
       }]), { status: 200 });
     });
     const response = await app.request("/api/storage-usage", {
@@ -42,6 +43,7 @@ describe("Worker API", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       file_count: 3, storage_bytes: 2048, trash_count: 0, folder_count: 2, indexed_count: 1,
+      storage_limit_bytes: 2147483648,
     });
   });
 
