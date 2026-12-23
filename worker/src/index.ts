@@ -1097,7 +1097,7 @@ app.get("/api/share/:token", async (c) => {
     {
       method: "POST",
       headers: serviceKeyHeaders(c.env.SUPABASE_SERVICE_ROLE_KEY, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ expiresIn: 300, download: shared.file_name }),
+      body: JSON.stringify({ expiresIn: 300 }),
       signal: AbortSignal.timeout(8_000),
     },
   );
@@ -1113,12 +1113,14 @@ app.get("/api/share/:token", async (c) => {
     : signed.signedURL.startsWith("/storage/v1/")
       ? new URL(signed.signedURL, supabaseRoot(c.env))
       : new URL(signed.signedURL.replace(/^\/+/, ""), storageBase);
-  signedUrl.searchParams.set("download", shared.file_name);
+  const downloadUrl = new URL(signedUrl);
+  downloadUrl.searchParams.set("download", shared.file_name);
   return c.json({
     name: shared.file_name,
     mime_type: shared.mime_type,
     expires_at: shared.expires_at,
-    download_url: signedUrl.toString(),
+    preview_url: signedUrl.toString(),
+    download_url: downloadUrl.toString(),
   });
 });
 

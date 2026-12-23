@@ -395,6 +395,7 @@ export function getPublicShare(token: string): Promise<{
   name: string;
   mime_type: string;
   expires_at: string;
+  preview_url: string;
   download_url: string;
 }> {
   return requestJson(`/api/share/${encodeURIComponent(token)}`);

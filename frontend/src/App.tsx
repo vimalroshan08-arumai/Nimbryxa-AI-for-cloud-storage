@@ -850,7 +850,7 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
             <button className="file-type-icon" type="button" onClick={() => onPreview(file)} aria-label={`Preview ${file.name}`}>
               {fileIcon(file)}
             </button>
-            <button className="file-name-button" type="button" onClick={() => onInspect(file)} title={file.name}>
+            <button className="file-name-button" type="button" onClick={() => onPreview(file)} title={file.name}>
               <strong>{file.name}</strong>
               <span>{file.category || file.folder_id ? file.category || "In a folder" : "Unfiled"}</span>
             </button>
@@ -2195,6 +2195,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
 function SharedDownload({ token }: { token: string }) {
   const [share, setShare] = useState<Awaited<ReturnType<typeof import("./lib/api").getPublicShare>> | null>(null);
   const [error, setError] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -2205,19 +2206,33 @@ function SharedDownload({ token }: { token: string }) {
   }, [token]);
 
   return (
-    <main className="shared-download">
+    <main className={`shared-download ${share && previewOpen ? "shared-download--preview" : ""}`}>
       <div className="shared-download__brand"><><img className="brand-logo brand-logo--dark" src="/brand/logo-horizontal-dark.svg" alt="Nimbryxa AI" /><img className="brand-logo brand-logo--light" src="/brand/logo-horizontal-light.svg" alt="Nimbryxa AI" /></></div>
-      <section className="shared-download__card">
-        <span className={`shared-download__icon ${share ? "" : "shared-download__icon--error"}`}>{share ? <FileText size={26} /> : error ? <AlertCircle size={26} /> : <LoaderCircle className="spin" size={24} />}</span>
-        <h1>{share ? "A file was shared with you." : error ? "This link is unavailable." : "Checking secure link…"}</h1>
-        {share ? (
-          <>
-            <p className="shared-download__name">{share.name}</p>
-            <p className="muted-copy">Read-only download · Expires {displayDate(share.expires_at)}</p>
-            <a className="button button--primary button--wide" href={share.download_url} download={share.name}><Download size={16} /> Download file</a>
-          </>
-        ) : error ? <p className="inline-notice inline-notice--error">{error}</p> : <p className="muted-copy">Validating the share token…</p>}
-      </section>
+      {share && previewOpen ? (
+        <section className="shared-download__preview" aria-label={`Preview of ${share.name}`}>
+          <Suspense fallback={<LoadingMark label="Loading file preview…" />}>
+            <FilePreview
+              file={{ name: share.name, mime_type: share.mime_type }}
+              sourceUrl={share.preview_url}
+              downloadUrl={share.download_url}
+              onClose={() => setPreviewOpen(false)}
+            />
+          </Suspense>
+        </section>
+      ) : (
+        <section className="shared-download__card">
+          <span className={`shared-download__icon ${share ? "" : "shared-download__icon--error"}`}>{share ? <FileText size={26} /> : error ? <AlertCircle size={26} /> : <LoaderCircle className="spin" size={24} />}</span>
+          <h1>{share ? "A file was shared with you." : error ? "This link is unavailable." : "Checking secure link…"}</h1>
+          {share ? (
+            <>
+              <p className="shared-download__name">{share.name}</p>
+              <p className="muted-copy">Read-only access · Expires {displayDate(share.expires_at)}</p>
+              <button className="button button--secondary button--wide" type="button" onClick={() => setPreviewOpen(true)}>Open preview</button>
+              <a className="button button--primary button--wide" href={share.download_url} download={share.name}><Download size={16} /> Download file</a>
+            </>
+          ) : error ? <p className="inline-notice inline-notice--error" role="alert">{error}</p> : <p className="muted-copy">Validating the share token…</p>}
+        </section>
+      )}
       <p className="shared-download__foot">Nimbryxa secure sharing · Links can be revoked by their owner.</p>
     </main>
   );

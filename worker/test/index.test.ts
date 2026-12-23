@@ -116,6 +116,79 @@ describe("Worker API", () => {
     expect(response.status).toBe(404);
   });
 
+  it("returns preview and download URLs with the Storage API prefix and encoded nested paths", async () => {
+    const filePath = `${userId}/${fileId}/folder with space/Résumé.pdf`;
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    stubSupabaseFetch((url, init) => {
+      if (url.pathname === "/rest/v1/rpc/get_shared_file") {
+        return new Response(JSON.stringify([{
+          storage_path: filePath,
+          file_name: "Résumé final.pdf",
+          mime_type: "application/pdf",
+          expires_at: "2027-01-01T00:00:00.000Z",
+        }]), { status: 200 });
+      }
+      expect(url.pathname).toBe(`/storage/v1/object/sign/nimbryxa-files/${encodedPath}`);
+      expect(init?.method).toBe("POST");
+      expect(init?.body).toBe(JSON.stringify({ expiresIn: 300 }));
+      return new Response(JSON.stringify({ signedURL: `/object/sign/nimbryxa-files/${encodedPath}?token=signed%2Ftoken` }), { status: 200 });
+    });
+
+    const response = await app.request(`/api/share/${"a".repeat(43)}`, {}, {
+      ...authEnv,
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
+      STORAGE_BUCKET: "nimbryxa-files",
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      name: "Résumé final.pdf",
+      mime_type: "application/pdf",
+      expires_at: "2027-01-01T00:00:00.000Z",
+      preview_url: `https://project.supabase.co/storage/v1/object/sign/nimbryxa-files/${encodedPath}?token=signed%2Ftoken`,
+      download_url: `https://project.supabase.co/storage/v1/object/sign/nimbryxa-files/${encodedPath}?token=signed%2Ftoken&download=R%C3%A9sum%C3%A9+final.pdf`,
+    });
+  });
+
+  it("does not sign a public share that is expired or revoked", async () => {
+    let storageWasCalled = false;
+    stubSupabaseFetch((url) => {
+      if (url.pathname === "/rest/v1/rpc/get_shared_file") return new Response("[]", { status: 200 });
+      storageWasCalled = true;
+      return new Response("{}", { status: 404 });
+    });
+
+    const response = await app.request(`/api/share/${"b".repeat(43)}`, {}, {
+      ...authEnv,
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
+    });
+
+    expect(response.status).toBe(404);
+    expect(storageWasCalled).toBe(false);
+  });
+
+  it("reports a missing shared Storage object as unavailable", async () => {
+    stubSupabaseFetch((url) => {
+      if (url.pathname === "/rest/v1/rpc/get_shared_file") {
+        return new Response(JSON.stringify([{
+          storage_path: `${userId}/${fileId}/missing.pdf`,
+          file_name: "missing.pdf",
+          mime_type: "application/pdf",
+          expires_at: "2027-01-01T00:00:00.000Z",
+        }]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "Object not found" }), { status: 404 });
+    });
+
+    const response = await app.request(`/api/share/${"c".repeat(43)}`, {}, {
+      ...authEnv,
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
+    });
+
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({ error: "The shared file could not be opened." });
+  });
+
   it("rejects unsupported upload metadata after validating the Supabase session", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ id: "00000000-0000-4000-8000-000000000001" }), { status: 200 }),
