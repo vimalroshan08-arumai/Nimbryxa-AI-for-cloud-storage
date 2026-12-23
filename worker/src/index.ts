@@ -1104,11 +1104,21 @@ app.get("/api/share/:token", async (c) => {
   if (!signedResponse.ok) throw new ApiError(502, "The shared file could not be opened.");
   const signed = await signedResponse.json() as { signedURL?: string };
   if (!signed.signedURL) throw new ApiError(502, "Storage did not return a signed download URL.");
+  // Storage returns a path relative to its API root (for example,
+  // /object/sign/<bucket>/<path>). The public API base is /storage/v1,
+  // so resolving this against the project origin drops the required prefix.
+  const storageBase = `${supabaseRoot(c.env)}/storage/v1/`;
+  const signedUrl = /^https?:\/\//i.test(signed.signedURL)
+    ? new URL(signed.signedURL)
+    : signed.signedURL.startsWith("/storage/v1/")
+      ? new URL(signed.signedURL, supabaseRoot(c.env))
+      : new URL(signed.signedURL.replace(/^\/+/, ""), storageBase);
+  signedUrl.searchParams.set("download", shared.file_name);
   return c.json({
     name: shared.file_name,
     mime_type: shared.mime_type,
     expires_at: shared.expires_at,
-    download_url: new URL(signed.signedURL, supabaseRoot(c.env)).toString(),
+    download_url: signedUrl.toString(),
   });
 });
 
