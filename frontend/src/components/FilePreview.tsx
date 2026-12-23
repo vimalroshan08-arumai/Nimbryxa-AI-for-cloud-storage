@@ -1,5 +1,5 @@
 import { isTextFormat } from "../../../shared/fileFormats";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Download, LoaderCircle, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { signedFileUrl, type FileRecord } from "../lib/api";
 
@@ -9,6 +9,8 @@ type Props = {
   sourceUrl?: string;
   downloadUrl?: string;
 };
+
+const OfficeLayoutPreview = lazy(() => import("./OfficeLayoutPreview"));
 
 export default function FilePreview({ file, onClose, sourceUrl, downloadUrl }: Props) {
   const [url, setUrl] = useState("");
@@ -42,22 +44,11 @@ export default function FilePreview({ file, onClose, sourceUrl, downloadUrl }: P
         if (!active) return;
         setUrl(previewUrl);
         setDownload(fileDownloadUrl ?? previewUrl);
-        const isOfficeText = [
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        ].includes(file.mime_type);
-        if (isTextFormat(file.mime_type) || isOfficeText) {
+        if (isTextFormat(file.mime_type)) {
           const response = await fetch(previewUrl);
           if (!response.ok) throw new Error("The file could not be opened. Its secure link may have expired or the file may be missing.");
-          if (isTextFormat(file.mime_type)) {
-            const content = await response.text();
-            if (active) setText(content.slice(0, 120_000));
-          } else {
-            const { extractDocumentPages } = await import("../lib/documentText");
-            const documentFile = new File([await response.blob()], file.name, { type: file.mime_type });
-            const pages = await extractDocumentPages(documentFile);
-            if (active) setText(pages.map((page) => page.page ? `Slide ${page.page}\n${page.text}` : page.text).join("\n\n"));
-          }
+          const content = await response.text();
+          if (active) setText(content.slice(0, 120_000));
         }
       } catch (reason) {
         if (active) setError(reason instanceof Error ? reason.message : "The file could not be opened.");
@@ -110,7 +101,7 @@ export default function FilePreview({ file, onClose, sourceUrl, downloadUrl }: P
         {!loading && !error && isVideo && <video className="preview-video" src={url} controls preload="metadata" onError={() => setError("The video is missing or its secure link has expired.")}>Your browser cannot play this video format.</video>}
         {!loading && !error && isPdf && <iframe className="preview-pdf" title={`PDF preview of ${file.name}`} src={url} onError={() => setError("The PDF could not be opened. Its secure link may have expired.")} />}
         {!loading && !error && isText && <pre className="preview-text">{text}</pre>}
-        {!loading && !error && isOfficePreview && (text ? <div className="preview-office"><p>Text preview · original layout is not preserved</p><pre className="preview-text">{text}</pre></div> : <p className="empty-state">This document does not contain previewable text.</p>)}
+        {!loading && !error && isOfficePreview && <Suspense fallback={<p className="empty-state"><LoaderCircle className="spin" size={20} aria-hidden="true" /> Loading Office layout renderer…</p>}><OfficeLayoutPreview url={url} mimeType={file.mime_type} name={file.name} /></Suspense>}
         {!loading && !error && !isImage && !isVideo && !isPdf && !isText && !isOfficePreview && (
           <div className="empty-state">
             <p>This file type cannot be previewed in the browser. Download it to open in a compatible app.</p>
