@@ -127,7 +127,7 @@ export default function DocumentStudio({ file, token, onOpenPage, onIndex, index
         "",
       ]),
     ].join("\n");
-    const filename = `${file.name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N}._-]+/gu, "-")}-study.md`;
+    const filename = `${file.name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")}-study.md`;
     if (cloud && onSaveFile) {
       onSaveFile(new File([markdown], filename, { type: "text/markdown" }));
       return;
@@ -135,7 +135,7 @@ export default function DocumentStudio({ file, token, onOpenPage, onIndex, index
     const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${file.name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N}._-]+/gu, "-")}-study.md`;
+    link.download = filename;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }

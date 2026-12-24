@@ -400,7 +400,7 @@ export function summarizeFile(
   });
 }
 
-export type FileStudioAction = "explain" | "translate" | "key-points";
+export type FileStudioAction = "explain" | "translate" | "key-points" | "suggest-name";
 export type StudyKind = "flashcards" | "quiz" | "revision-notes" | "practice-questions";
 export type StudyMaterial = {
   title: string;

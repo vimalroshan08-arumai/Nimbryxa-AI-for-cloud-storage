@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { askFiles, searchFiles, formatBytes, listFiles, renameFile, setFileTags, type FileRecord } from "../lib/api";
+import { generateFileStudio, summarizeFile, searchFiles, formatBytes, listFiles, renameFile, setFileTags, type FileRecord } from "../lib/api";
 import "./WorkspaceInsights.css";
 
 export function groupDuplicates(files: FileRecord[]) {
@@ -11,12 +11,19 @@ export function groupDuplicates(files: FileRecord[]) {
   return [...groups.values()].filter(group => group.length > 1);
 }
 
-export function suggestedName(file: FileRecord): string {
-  const title = file.summary_short?.split(/[.!?\n]/)[0]?.trim();
-  if (!title) return file.name;
-  const words = title.match(/[\p{L}\p{N}]+/gu)?.slice(0, 6).join("-").slice(0, 70);
+export function suggestedName(file: FileRecord, suggestion: string): string {
   const extension = file.name.match(/\.[^.]+$/)?.[0] ?? "";
-  return words ? words + extension : file.name;
+  let stem = suggestion.normalize("NFC").trim().replace(/^["'`]+|["'`]+$/g, "");
+  if (extension && stem.toLowerCase().endsWith(extension.toLowerCase())) stem = stem.slice(0, -extension.length);
+  if (!stem || /[\r\n]/.test(stem) || stem.length > 100) return "";
+  stem = stem.replace(/[^\p{L}\p{M}\p{N} _()-]+/gu, " ").replace(/\s+/g, " ").trim();
+  return /[\p{L}\p{N}]/u.test(stem) ? stem + extension : "";
+}
+
+function SummaryText({ text }: { text: string }) {
+  return <div className="insight-summary">{text.split("\n").filter(line => line.trim()).map((line, index) =>
+    <p key={index}>{line.replace(/^\s*(?:[-*#]+|\d+\.)\s*/, "").replace(/\*\*/g, "")}</p>
+  )}</div>;
 }
 
 export default function WorkspaceInsights({ token, onOpen }: { token: string; onOpen: (file: FileRecord) => void }) {
@@ -30,7 +37,7 @@ export default function WorkspaceInsights({ token, onOpen }: { token: string; on
   const [busy, setBusy] = useState(false);
   const [renameId, setRenameId] = useState("");
   const [name, setName] = useState("");
-  const [digest, setDigest] = useState<{ answer: string; sources: Array<{ file_id: string }> } | null>(null);
+  const [digest, setDigest] = useState<Array<{ file: FileRecord; summary: string; error?: boolean }> | null>(null);
   const [relatedIds, setRelatedIds] = useState<string[] | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   useEffect(() => {
@@ -71,9 +78,35 @@ export default function WorkspaceInsights({ token, onOpen }: { token: string; on
   async function generateDigest() {
     setAiBusy(true); setMessage("");
     try {
-      const result = await askFiles(token, "Summarize the main topics in my recently updated indexed documents. Cite the source files.", "en");
-      setDigest(result);
+      const entries: Array<{ file: FileRecord; summary: string; error?: boolean }> = [];
+      for (const file of recent) {
+        if (!file.indexed_at) {
+          entries.push({ file, summary: "Index this file to include its content.", error: true });
+          continue;
+        }
+        try {
+          const result = await summarizeFile(token, file.id, "short", "en");
+          entries.push({ file, summary: result.summary });
+        } catch (error) {
+          entries.push({ file, summary: error instanceof Error ? error.message : "Summary unavailable.", error: true });
+        }
+      }
+      setDigest(entries);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Digest unavailable."); }
+    finally { setAiBusy(false); }
+  }
+  async function suggestRename() {
+    if (!renameId) return;
+    setAiBusy(true); setMessage("");
+    const id = renameId;
+    try {
+      const file = files.find(item => item.id === id);
+      if (!file) return;
+      const result = await generateFileStudio(token, id, "suggest-name", "en");
+      const next = suggestedName(file, result.result);
+      if (!next) throw new Error("The AI returned an unusable name. Please try again.");
+      setName(next);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Name suggestion unavailable."); }
     finally { setAiBusy(false); }
   }
   async function findRelated() {
@@ -115,10 +148,9 @@ export default function WorkspaceInsights({ token, onOpen }: { token: string; on
       <section><h2>Workspace digest</h2>
         <p>{files.length} active files · {formatBytes(files.reduce((sum, f) => sum + f.size_bytes, 0))} stored.</p>
         <button disabled={aiBusy || !files.length} onClick={() => void generateDigest()}>Generate AI digest</button>
-        {digest && <><p>{digest.answer}</p>{[...new Set(digest.sources.map(s => s.file_id))].map(id => {
-          const f = files.find(item => item.id === id);
-          return f ? <button className="insight-file" key={id} onClick={() => onOpen(f)}>{f.name}</button> : null;
-        })}</>}
+        {digest && <><p>Summaries of up to eight recently updated files.</p>{digest.map(({ file, summary, error }) =>
+          <div key={file.id}><button className="insight-file" onClick={() => onOpen(file)}>{file.name}</button>
+            {error ? <p>{summary}</p> : <SummaryText text={summary} />}</div>)}</>}
         <h3>Recently updated</h3>
         {recent.length ? recent.map(f => <button className="insight-file" key={f.id} onClick={() => onOpen(f)}>{f.name}<small>{new Date(f.updated_at).toLocaleDateString()}</small></button>) : <p>No files yet.</p>}
       </section>
@@ -143,9 +175,10 @@ export default function WorkspaceInsights({ token, onOpen }: { token: string; on
         <h3>Duplicates</h3>{duplicates.length ? duplicates.map(group => <div key={group[0].id}>{group.map(f => <button className="insight-file" key={f.id} onClick={() => onOpen(f)}>{f.name}<small>{formatBytes(f.size_bytes)}</small></button>)}</div>) : <p>No duplicates found.</p>}
         <h3>Largest files</h3>{largest.map(f => <button className="insight-file" key={f.id} onClick={() => onOpen(f)}>{f.name}<small>{formatBytes(f.size_bytes)}</small></button>)}
       </section>
-      <section><h2>Smart rename</h2><p>Review a suggested name from the saved summary before renaming.</p>
-        <label>File<select value={renameId} onChange={e => { setRenameId(e.target.value); const f = files.find(item => item.id === e.target.value); setName(f ? suggestedName(f) : ""); }}><option value="">Select file</option>{files.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
-        {renameId && <form onSubmit={e => { e.preventDefault(); void updateFile(renameId, () => renameFile(token, renameId, name.trim())); }}><label>New filename<input value={name} maxLength={180} onChange={e => setName(e.target.value)} required /></label><button disabled={busy || !name.trim()}>Rename file</button></form>}
+      <section><h2>Smart rename</h2><p>Suggest a filename from the indexed document, then review it before renaming.</p>
+        <label>File<select disabled={aiBusy || busy} value={renameId} onChange={e => { setRenameId(e.target.value); setName(files.find(item => item.id === e.target.value)?.name ?? ""); }}><option value="">Select file</option>{files.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        {renameId && <><button disabled={aiBusy || busy} onClick={() => void suggestRename()}>{aiBusy ? "Generating…" : "Suggest name with AI"}</button>
+          <form onSubmit={e => { e.preventDefault(); void updateFile(renameId, () => renameFile(token, renameId, name.trim())); }}><label>New filename<input value={name} maxLength={180} onChange={e => setName(e.target.value)} required /></label><button disabled={busy || aiBusy || !name.trim()}>Rename file</button></form></>}
       </section>
     </>}
   </section>;

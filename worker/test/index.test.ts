@@ -695,6 +695,33 @@ describe("Worker API", () => {
     });
   });
 
+  it("suggests a filename from the selected document content", async () => {
+    let prompt = "";
+    const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {
+      const messages = inputs.messages as Array<{ content: string }>;
+      prompt = messages.map(message => message.content).join("\n");
+      return { response: "Database Management Systems" };
+    });
+    stubSupabaseFetch((url) => {
+      if (url.pathname.endsWith("/files")) return Response.json([{
+        id: fileId, user_id: userId, name: "notes.docx", deleted_at: null,
+      }]);
+      if (url.pathname.endsWith("/document_chunks")) {
+        return Response.json([{ content: "Database management systems and relational tables.", page_number: 1 }]);
+      }
+      return Response.json([]);
+    });
+    const response = await app.request(`/api/files/${fileId}/studio`, {
+      method: "POST",
+      headers: { Authorization: "Bearer valid-session", "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "suggest-name", language: "en" }),
+    }, { ...authEnv, AI: mockAI(run) });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ result: "Database Management Systems" });
+    expect(prompt).toContain("Database management systems and relational tables.");
+    expect(prompt).toContain("filename stem");
+  });
+
   it("generates file-scoped study material with citations from the owner's indexed chunks", async () => {
     let aiPrompt = "";
     const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {

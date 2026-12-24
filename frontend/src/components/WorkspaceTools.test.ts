@@ -21,7 +21,8 @@ describe("viewer and workspace tools", () => {
     expect(groupDuplicates([file("a", "same"), file("b", "same"), file("c", "")]).map(g => g.map(f => f.id))).toEqual([["a", "b"]]);
   });
   it("preserves file extensions in suggested names", () => {
-    expect(suggestedName(file("a", "hash", "Project planning notes."))).toBe("Project-planning-notes.pdf");
-    expect(suggestedName(file("a", "hash"))).toBe("report.pdf");
+    expect(suggestedName(file("a", "hash"), "Project planning notes")).toBe("Project planning notes.pdf");
+    expect(suggestedName(file("a", "hash"), "தரவுத்தள மேலாண்மை.pdf")).toBe("தரவுத்தள மேலாண்மை.pdf");
+    expect(suggestedName(file("a", "hash"), "Name\nExplanation")).toBe("");
   });
 });
