@@ -4502,3 +4502,72 @@ h3 {
       padding: 16px 14px;
     }
   }
+
+/* Keep native select semantics while styling the picker in supporting browsers. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select,
+  .select-control select { appearance: base-select; }
+
+  select::picker(select) {
+    appearance: base-select;
+  }
+
+  .select-control select { appearance: base-select; }
+
+  select::picker(select) {
+    max-block-size: min(20rem, 55vh);
+    overflow: auto;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--menu);
+    color: var(--text);
+    box-shadow: var(--shadow);
+  }
+
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-block-size: 36px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: normal;
+  }
+
+  select option:hover,
+  select option:focus-visible {
+    background: var(--surface-soft);
+    outline: none;
+  }
+
+  select option:checked {
+    background: color-mix(in srgb, var(--amber) 15%, var(--menu));
+    color: var(--text-strong);
+  }
+
+  select option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--amber);
+  }
+
+  select option:disabled {
+    color: var(--muted);
+  }
+
+  select::picker-icon {
+    color: var(--muted-strong);
+    margin-inline-start: 8px;
+  }
+
+  .select-control:has(> svg:last-child) select::picker-icon {
+    display: none;
+  }
+}
