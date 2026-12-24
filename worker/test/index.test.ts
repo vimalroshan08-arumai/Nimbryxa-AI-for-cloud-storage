@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { app } from "../src/index";
+import worker, { app } from "../src/index";
 
 const userId = "00000000-0000-4000-8000-000000000001";
 const fileId = "00000000-0000-4000-8000-000000000002";
@@ -26,6 +26,85 @@ function stubSupabaseFetch(handler: (url: URL, init?: RequestInit) => Response) 
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("Durable indexing and favorites", () => {
+  it("queues extracted pages only for the authenticated file owner", async () => {
+    let queued: Record<string, unknown> | undefined;
+    stubSupabaseFetch((url, init) => {
+      if (url.pathname === "/rest/v1/files") {
+        expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+        return Response.json([{ id: fileId, sha256: "b".repeat(64), deleted_at: null }]);
+      }
+      if (url.pathname === "/rest/v1/rpc/enqueue_document_processing_job") {
+        queued = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return Response.json("00000000-0000-4000-8000-000000000003");
+      }
+      throw new Error(`Unexpected request ${url.pathname}`);
+    });
+    const response = await app.request(`/api/files/${fileId}/index`, {
+      method: "POST", headers: { Authorization: "Bearer valid-session" },
+      body: JSON.stringify({ pages: [{ text: "Example text", page: 2 }] }),
+    }, { ...authEnv, SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test" });
+    await expect(response.json()).resolves.toMatchObject({ queued: true });
+    expect(queued).toMatchObject({ p_file_id: fileId, p_user_id: userId, p_sha: "b".repeat(64),
+      p_pages: [{ text: "Example text", page: 2 }] });
+  });
+
+  it("publishes a claimed job with its attempt and embedding generation", async () => {
+    let claims = 0;
+    let published: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/rest/v1/files") return Response.json([]);
+      if (path.endsWith("/claim_next_document_processing_job")) {
+        return Response.json(claims++ ? [] : [{ id: fileId, user_id: userId, file_id: fileId,
+          content_sha256: "b".repeat(64), embedding_model: "@cf/baai/bge-m3",
+          source_pages: [{ text: "Example text", page: 2 }], status: "processing", attempt_count: 1 }]);
+      }
+      if (path.endsWith("/publish_document_processing_job")) {
+        published = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return Response.json(true);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    }));
+    const ai = mockAI(async () => ({ shape: [1, 1024], data: [Array(1024).fill(0.1)] }));
+    let work: Promise<unknown> | undefined;
+    worker.scheduled({} as ScheduledController, { ...authEnv, AI: ai, SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test" }, {
+      waitUntil: (promise: Promise<unknown>) => { work = promise; },
+    } as ExecutionContext);
+    await work;
+    expect(published).toMatchObject({ p_job_id: fileId, p_attempt: 1,
+      p_chunks: [{ content: "Example text", page_number: 2, chunk_index: 0 }] });
+  });
+
+  it("filters favorites within the current user's files", async () => {
+    stubSupabaseFetch((url) => {
+      expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+      expect(url.searchParams.get("is_favorite")).toBe("eq.true");
+      return Response.json([]);
+    });
+    const response = await app.request("/api/files?favorites=true", {
+      headers: { Authorization: "Bearer valid-session" },
+    }, authEnv);
+    expect(response.status).toBe(200);
+  });
+
+  it("scopes search to the authenticated user and requested file type", async () => {
+    let args: Record<string, unknown> | undefined;
+    stubSupabaseFetch((url, init) => {
+      expect(url.pathname).toBe("/rest/v1/rpc/search_document_chunks_filtered");
+      args = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return Response.json([]);
+    });
+    const response = await app.request("/api/search", {
+      method: "POST", headers: { Authorization: "Bearer valid-session" },
+      body: JSON.stringify({ query: "budget", scope: { folderId: fileId, kind: "images" } }),
+    }, authEnv);
+    expect(response.status).toBe(200);
+    expect(args).toMatchObject({ p_user_id: userId, p_folder_id: fileId, p_file_id: null, p_embedding: null });
+    expect((args?.p_mime_types as string[]).every((mime) => mime.startsWith("image/"))).toBe(true);
+  });
 });
 
 describe("Worker API", () => {
@@ -324,6 +403,7 @@ describe("Worker API", () => {
           embedding_model: "@cf/baai/bge-m3",
           embedding_sha256: "b".repeat(64),
           embedding_version: "00000000-0000-4000-8000-000000000003",
+          indexing_pipeline_version: 2,
         }]), { status: 200 });
       }
       return new Response("[]", { status: 200 });

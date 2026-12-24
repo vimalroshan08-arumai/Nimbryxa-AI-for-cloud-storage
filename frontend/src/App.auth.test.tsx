@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 
@@ -453,10 +453,10 @@ describe("Supabase email verification authentication", () => {
     expect(screen.getAllByRole("button", { name: "Upload files" })).not.toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "Open folder Projects" }));
     expect(await screen.findByRole("heading", { name: "My files" })).toBeVisible();
-    expect(apiMocks.listFiles).toHaveBeenLastCalledWith(
+    await waitFor(() => expect(apiMocks.listFiles).toHaveBeenCalledWith(
       createdSession.access_token,
       expect.objectContaining({ folderId: "folder-1" }),
-    );
+    ));
   });
 
   it("opens the storage overview from the sidebar and links to Trash", async () => {

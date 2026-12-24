@@ -12,6 +12,7 @@ coverage/
 *.log
 *.local
 frontend/.vite/
+frontend/public/ocr/
 worker/.wrangler/
 supabase/.temp/
 

@@ -60,6 +60,26 @@ type FileRecord = {
   embedding_model: string | null;
   embedding_sha256: string | null;
   embedding_version: string | null;
+  indexing_status: "pending" | "queued" | "processing" | "completed" | "failed";
+  indexing_attempts: number;
+  indexing_error: string | null;
+  indexing_updated_at: string;
+  indexing_pipeline_version: number;
+  is_favorite: boolean;
+  tags: string[];
+};
+
+type DocumentPage = { text: string; page: number | null };
+
+type IndexingJob = {
+  id: string;
+  user_id: string;
+  file_id: string;
+  content_sha256: string;
+  embedding_model: string;
+  source_pages: DocumentPage[];
+  status: "queued" | "processing" | "completed" | "failed";
+  attempt_count: number;
 };
 
 type SearchHit = {
@@ -70,11 +90,19 @@ type SearchHit = {
   similarity: number;
 };
 
+const searchScopeSchema = z.object({
+  folderId: z.string().uuid().optional(),
+  fileId: z.string().uuid().optional(),
+  kind: z.enum(["documents", "images", "videos"]).optional(),
+  modifiedAfter: z.string().datetime().optional(),
+}).optional();
+type SearchScope = z.infer<typeof searchScopeSchema>;
+
 const app = new Hono<AppEnv>();
 const localWindows = new Map<string, { startedAt: number; count: number }>();
 const uuidSchema = z.string().uuid();
-const fileFields = "id,name,storage_path,mime_type,size_bytes,sha256,folder_id,category,created_at,updated_at,deleted_at,indexed_at,summary_short,summary_detailed,summary_language,summary_sha256,summary_model,embedding_model,embedding_sha256,embedding_version";
-const folderFields = "id,name,color,created_at,updated_at";
+const fileFields = "id,name,storage_path,mime_type,size_bytes,sha256,folder_id,category,created_at,updated_at,deleted_at,indexed_at,summary_short,summary_detailed,summary_language,summary_sha256,summary_model,embedding_model,embedding_sha256,embedding_version,indexing_status,indexing_attempts,indexing_error,indexing_updated_at,indexing_pipeline_version,is_favorite,tags";
+const folderFields = "id,name,color,parent_id,created_at,updated_at";
 const MAX_INDEX_CHARS = 120_000;
 const EMBEDDING_DIMENSIONS = 1024;
 const SUPPORT_RATE_LIMIT_MAX = 10;
@@ -313,6 +341,42 @@ async function dbRequest<T>(
   }
 }
 
+function serviceHeaders(env: Bindings, extra?: HeadersInit): Headers {
+  const secret = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) throw new ApiError(503, "Background indexing is not configured.");
+  return serviceKeyHeaders(secret, extra);
+}
+
+async function serviceDbRequest<T>(
+  env: Bindings,
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = serviceHeaders(env, init.headers);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${supabaseRoot(env)}/rest/v1/${path}`, {
+    ...init,
+    headers,
+    signal: init.signal ?? AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    console.error("Supabase background indexing request failed", response.status);
+    throw new ApiError(response.status >= 500 ? 502 : 500, "Background indexing could not update its job.");
+  }
+  if (response.status === 204 || response.status === 205) return undefined as T;
+  const body = await response.text();
+  if (!body.trim()) return undefined as T;
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    throw new ApiError(502, "Supabase returned an invalid background indexing response.");
+  }
+}
+
+async function serviceRpc<T>(env: Bindings, name: string, args: Record<string, unknown>): Promise<T> {
+  return serviceDbRequest<T>(env, `rpc/${name}`, { method: "POST", body: JSON.stringify(args) });
+}
+
 async function rpc<T>(c: Context<AppEnv>, name: string, args: Record<string, unknown>): Promise<T> {
   return dbRequest<T>(c, `rpc/${name}`, { method: "POST", body: JSON.stringify(args) });
 }
@@ -365,7 +429,11 @@ async function aiRun(
 }
 
 async function embedTexts(env: Bindings, inputs: string[]): Promise<number[][]> {
-  const result = await aiRun(env, "embeddings", embeddingModel(env), {
+  return embedTextsWithModel(env, embeddingModel(env), inputs);
+}
+
+async function embedTextsWithModel(env: Bindings, model: string, inputs: string[]): Promise<number[][]> {
+  const result = await aiRun(env, "embeddings", model, {
     text: inputs,
     truncate_inputs: false,
   });
@@ -436,12 +504,25 @@ function lexicalVector(text: string): number[] {
   return vector.map((value) => value / length);
 }
 
-async function keywordHits(c: Context<AppEnv>, query: string, limit: number): Promise<SearchHit[]> {
+function scopedSearchArgs(c: Context<AppEnv>, scope: NonNullable<SearchScope>) {
+  const types = [...ALLOWED_FILE_TYPES].filter((mime) => scope.kind === "images" ? mime.startsWith("image/")
+    : scope.kind === "videos" ? mime.startsWith("video/") : !mime.startsWith("image/") && !mime.startsWith("video/"));
+  return {
+    p_user_id: c.get("user").id, p_folder_id: scope.folderId ?? null, p_file_id: scope.fileId ?? null,
+    p_mime_types: scope.kind ? types : null, p_modified_after: scope.modifiedAfter ?? null,
+  };
+}
+
+async function keywordHits(c: Context<AppEnv>, query: string, limit: number, scope?: SearchScope): Promise<SearchHit[]> {
   const terms = searchTerms(query);
   if (!terms.length) return [];
-  const groups = await Promise.all(terms.map((term) => rpc<SearchHit[]>(c, "keyword_search_documents", {
-    search_query: term, match_count: limit, match_user_id: c.get("user").id,
-  })));
+  const groups = await Promise.all(terms.map((term) => scope
+    ? rpc<SearchHit[]>(c, "search_document_chunks_filtered", {
+      ...scopedSearchArgs(c, scope), p_query: term, p_embedding: null, p_model: null, p_limit: limit,
+    })
+    : rpc<SearchHit[]>(c, "keyword_search_documents", {
+      search_query: term, match_count: limit, match_user_id: c.get("user").id,
+    })));
   const matches = new Map<string, { hit: SearchHit; score: number }>();
   for (const group of groups) for (const hit of group) {
     const key = hit.file_id + ":" + hit.page_number + ":" + hit.content;
@@ -453,16 +534,21 @@ async function keywordHits(c: Context<AppEnv>, query: string, limit: number): Pr
 }
 
 async function retrieve(
-  c: Context<AppEnv>, query: string, limit: number,
+  c: Context<AppEnv>, query: string, limit: number, scope?: SearchScope,
 ): Promise<{ hits: SearchHit[]; semantic: boolean }> {
-  const keyword = await keywordHits(c, query, limit);
+  const keyword = await keywordHits(c, query, limit, scope);
   if (!c.env.AI) return { hits: keyword, semantic: false };
   try {
     const [embedding] = await embedTexts(c.env, [query]);
-    const semantic = await rpc<SearchHit[]>(c, "search_document_chunks", {
-      query_embedding: embedding, match_count: limit, match_user_id: c.get("user").id,
-      match_embedding_model: embeddingModel(c.env),
-    });
+    const semantic = scope
+      ? await rpc<SearchHit[]>(c, "search_document_chunks_filtered", {
+        ...scopedSearchArgs(c, scope), p_query: query, p_embedding: embedding,
+        p_model: embeddingModel(c.env), p_limit: limit,
+      })
+      : await rpc<SearchHit[]>(c, "search_document_chunks", {
+        query_embedding: embedding, match_count: limit, match_user_id: c.get("user").id,
+        match_embedding_model: embeddingModel(c.env),
+      });
     const seen = new Set(keyword.map((hit) => hit.file_id + ":" + hit.page_number + ":" + hit.content));
     const extra = semantic.filter((hit) => !seen.has(hit.file_id + ":" + hit.page_number + ":" + hit.content));
     return { hits: [...keyword, ...extra].slice(0, limit), semantic: extra.length > 0 };
@@ -477,7 +563,13 @@ function urlEncodedPath(path: string): string {
 }
 
 app.get("/api/health", async (c) => {
-  return c.json({ status: "ok" });
+  return c.json({
+    status: "ok",
+    aiConfigured: Boolean(c.env.AI),
+    aiAvailable: null,
+    aiStatus: c.env.AI ? "configured" : "unavailable",
+    redisRateLimit: Boolean(c.env.UPSTASH_REDIS_REST_URL && c.env.UPSTASH_REDIS_REST_TOKEN),
+  });
 });
 
 function isAdminIdentity(c: Context<AppEnv>): boolean {
@@ -530,6 +622,11 @@ app.get("/api/files", authMiddleware, async (c) => {
     limit: String(limit + 1),
   });
   if (query.folder_id) params.set("folder_id", `eq.${query.folder_id}`);
+  if (query.favorites === "true") params.set("is_favorite", "eq.true");
+  if (query.tag) {
+    if (!/^[\p{L}\p{M}\p{N} _-]{1,40}$/u.test(query.tag)) return jsonError(c, 400, "Tag is invalid.");
+    params.set("tags", `cs.{"${query.tag.toLowerCase()}"}`);
+  }
   if (query.search) params.set("name", `ilike.*${query.search.slice(0, 120).replace(/[*%,()]/g, "")}*`);
   if (query.cursor) {
     try {
@@ -562,6 +659,12 @@ app.post("/api/files/duplicates", authMiddleware, async (c) => {
   });
   const duplicates = await dbRequest<Array<{ id: string; name: string; created_at: string }>>(c, `files?${params}`);
   return c.json({ duplicate: duplicates[0] ?? null });
+});
+
+app.get("/api/files/:id", authMiddleware, async (c) => {
+  const file = await loadFile(c, requiredParam(c, "id"));
+  if (file.deleted_at) return jsonError(c, 404, "File was not found.");
+  return c.json({ file });
 });
 
 const createFileSchema = z.object({
@@ -604,6 +707,9 @@ const updateFileSchema = z.object({
   name: z.string().trim().min(1).max(255).optional(),
   folder_id: z.string().uuid().nullable().optional(),
   category: z.string().trim().max(80).nullable().optional(),
+  is_favorite: z.boolean().optional(),
+  tags: z.array(z.string().trim().min(1).max(40).regex(/^[\p{L}\p{M}\p{N} _-]+$/u))
+    .max(10).transform((tags) => [...new Set(tags.map((tag) => tag.toLowerCase()))]).optional(),
   deleted_at: z.string().datetime().nullable().optional(),
 });
 
@@ -689,8 +795,10 @@ app.post("/api/folders", authMiddleware, async (c) => {
   const parsed = z.object({
     name: z.string().trim().min(1).max(80),
     color: z.string().regex(/^#[0-9a-f]{6}$/i).default("#0c8b7b"),
+    parent_id: z.string().uuid().nullable().optional(),
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return jsonError(c, 400, "Folder name or color is invalid.");
+  await ensureFolder(c, parsed.data.parent_id);
   const rows = await dbRequest<Array<{ id: string; name: string; color: string }>>(c, "folders", {
     method: "POST",
     headers: { Prefer: "return=representation" },
@@ -703,8 +811,10 @@ app.patch("/api/folders/:id", authMiddleware, async (c) => {
   const parsed = z.object({
     name: z.string().trim().min(1).max(80).optional(),
     color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+    parent_id: z.string().uuid().nullable().optional(),
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success || !Object.keys(parsed.data ?? {}).length) return jsonError(c, 400, "Folder changes are invalid.");
+  if ("parent_id" in parsed.data) await ensureFolder(c, parsed.data.parent_id);
   const params = new URLSearchParams({ id: `eq.${c.req.param("id")}`, user_id: `eq.${c.get("user").id}`, select: folderFields });
   const rows = await dbRequest<Array<{ id: string; name: string; color: string }>>(c, `folders?${params}`, {
     method: "PATCH",
@@ -771,8 +881,18 @@ async function indexPages(
     file.embedding_model === model
     && file.embedding_sha256 === file.sha256
     && file.embedding_version
+    && (file.indexing_pipeline_version ?? 1) >= 2
   ) {
     return c.json({ indexed: 0, cached: true });
+  }
+  // Persist extracted text before acknowledging the request. The scheduled
+  // Worker can finish embeddings after the browser closes.
+  if (c.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const jobId = await serviceRpc<string>(c.env, "enqueue_document_processing_job", {
+      p_file_id: file.id, p_user_id: c.get("user").id, p_sha: file.sha256,
+      p_model: model, p_pages: pages,
+    });
+    return c.json({ indexed: 0, cached: false, queued: true, job_id: jobId });
   }
   let activeModel = model;
   let embeddings: number[][] = [];
@@ -797,6 +917,7 @@ async function indexPages(
       file_id: file.id,
       embedding_model: activeModel,
       embedding_version: version,
+      indexing_pipeline_version: 2,
       embedding: embeddings[offset + index],
     }));
     await dbRequest(c, `document_chunks?${chunkParams}`, {
@@ -830,10 +951,102 @@ async function indexPages(
   return c.json({ indexed: chunks.length, cached: false, ...(activeModel === KEYWORD_MODEL ? { mode: "keyword" } : {}) });
 }
 
+async function enqueuePendingTextFiles(env: Bindings): Promise<void> {
+  const params = new URLSearchParams({
+    select: "id,user_id,storage_path,sha256,size_bytes",
+    mime_type: "in.(text/plain,text/markdown,text/csv)",
+    indexing_status: "in.(pending,completed)", indexing_pipeline_version: "lt.2",
+    deleted_at: "is.null", order: "created_at.asc", limit: "5",
+  });
+  const files = await serviceDbRequest<Array<Pick<FileRecord, "id" | "user_id" | "storage_path" | "sha256" | "size_bytes">>>(env, `files?${params}`);
+  for (const file of files) {
+    try {
+      if (file.size_bytes > MAX_INDEX_CHARS * 4) throw new RangeError();
+      const bucket = encodeURIComponent(env.STORAGE_BUCKET ?? "nimbryxa-files");
+      const response = await fetch(`${supabaseRoot(env)}/storage/v1/object/${bucket}/${urlEncodedPath(file.storage_path)}`, {
+        headers: serviceHeaders(env), signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok || !response.body) continue;
+      const reader = response.body.getReader();
+      const parts: Uint8Array[] = [];
+      let length = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > MAX_INDEX_CHARS * 4) { await reader.cancel(); throw new RangeError(); }
+        parts.push(value);
+      }
+      const bytes = new Uint8Array(length);
+      let offset = 0;
+      for (const part of parts) { bytes.set(part, offset); offset += part.length; }
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const text = new TextDecoder().decode(bytes).trim();
+      if (hash !== file.sha256.toLowerCase() || !text || text.length > MAX_INDEX_CHARS) throw new RangeError();
+      await serviceRpc<string>(env, "enqueue_document_processing_job", {
+        p_file_id: file.id, p_user_id: file.user_id, p_sha: file.sha256,
+        p_model: embeddingModel(env), p_pages: [{ text, page: null }],
+      });
+    } catch (error) {
+      if (error instanceof RangeError) {
+        const filter = new URLSearchParams({ id: `eq.${file.id}`, user_id: `eq.${file.user_id}`,
+          indexing_status: "in.(pending,completed)", indexing_pipeline_version: "lt.2" });
+        await serviceDbRequest(env, `files?${filter}`, { method: "PATCH", body: JSON.stringify({
+          indexing_status: "failed", indexing_error: "Text is empty, changed, or exceeds the indexing limit.",
+          indexing_updated_at: new Date().toISOString(),
+        }) });
+      } else console.error("Could not prepare text file for indexing", file.id);
+    }
+  }
+}
+
+async function processDocumentJobs(env: Bindings): Promise<void> {
+  if (!env.SUPABASE_SERVICE_ROLE_KEY) return;
+  try {
+    await enqueuePendingTextFiles(env);
+  } catch {
+    console.error("Could not scan pending text files.");
+  }
+  // Bound each invocation so subsequent cron ticks can recover interrupted work.
+  for (let count = 0; count < 2; count++) {
+    const [job] = await serviceRpc<IndexingJob[]>(env, "claim_next_document_processing_job", {});
+    if (!job) return;
+    try {
+      const chunks = splitPages(job.source_pages);
+      if (!chunks.length || job.source_pages.reduce((n, page) => n + page.text.length, 0) > MAX_INDEX_CHARS) {
+        throw new Error("Invalid document pages");
+      }
+      const vectors: number[][] = [];
+      let activeModel = job.embedding_model;
+      try {
+        for (let offset = 0; offset < chunks.length; offset += 16) {
+          vectors.push(...await embedTextsWithModel(env, job.embedding_model,
+            chunks.slice(offset, offset + 16).map((chunk) => chunk.content)));
+        }
+      } catch (error) {
+        if (job.attempt_count < 5) throw error;
+        activeModel = KEYWORD_MODEL;
+        vectors.splice(0, vectors.length, ...chunks.map((chunk) => lexicalVector(chunk.content)));
+      }
+      await serviceRpc<boolean>(env, "publish_document_processing_job", {
+        p_job_id: job.id, p_attempt: job.attempt_count, p_version: crypto.randomUUID(), p_model: activeModel,
+        p_chunks: chunks.map((chunk, index) => ({ ...chunk, embedding: vectors[index] })),
+      });
+    } catch {
+      console.error("Document processing failed", job.id);
+      await serviceRpc<void>(env, "fail_document_processing_job", {
+        p_job_id: job.id, p_attempt: job.attempt_count,
+      });
+    }
+  }
+}
+
 app.post("/api/files/:id/index-media", authMiddleware, async (c) => {
   const file = await loadFile(c, requiredParam(c, "id"));
   if (file.deleted_at) return jsonError(c, 409, "Restore the file before indexing it.");
   const parsed = z.object({
+    ocrText: z.string().max(20_000).default(""),
     frames: z.array(z.object({
       dataUrl: z.string().max(400_000),
       seconds: z.number().min(0).max(86_400).optional(),
@@ -845,6 +1058,7 @@ app.post("/api/files/:id/index-media", authMiddleware, async (c) => {
   }
   if (!c.env.AI) return jsonError(c, 503, "Workers AI is unavailable; the file is still stored securely.");
   const pages: Array<{ text: string; page: number | null }> = [];
+  if (parsed.data.ocrText.trim()) pages.push({ text: `Image text: ${parsed.data.ocrText.trim()}`, page: null });
   const model = c.env.AI_VISION_MODEL?.trim() || "@cf/moondream/moondream3.1-9B-A2B";
   for (const [index, frame] of parsed.data.frames.entries()) {
     const match = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(frame.dataUrl);
@@ -870,11 +1084,12 @@ app.post("/api/search", authMiddleware, async (c) => {
   const parsed = z.object({
     query: z.string().trim().min(2).max(200),
     limit: z.number().int().min(1).max(30).default(10),
+    scope: searchScopeSchema,
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return jsonError(c, 400, "Search text must be between 2 and 200 characters.");
   let search: { hits: SearchHit[]; semantic: boolean };
   try {
-    search = await retrieve(c, parsed.data.query, parsed.data.limit);
+    search = await retrieve(c, parsed.data.query, parsed.data.limit, parsed.data.scope);
   } catch (error) {
     console.error("Search failed", error);
     throw new ApiError(502, "Search is temporarily unavailable.");
@@ -933,11 +1148,12 @@ app.post("/api/chat", authMiddleware, async (c) => {
   const parsed = z.object({
     question: z.string().trim().min(2).max(1_000),
     language: z.enum(["en", "ta"]).default("en"),
+    scope: searchScopeSchema,
   }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return jsonError(c, 400, "Ask a question between 2 and 1,000 characters.");
   let hits: SearchHit[];
   try {
-    ({ hits } = await retrieve(c, parsed.data.question, 8));
+    ({ hits } = await retrieve(c, parsed.data.question, 8, parsed.data.scope));
   } catch (error) {
     console.error("Document retrieval failed", error);
     throw new ApiError(502, "Your files could not be searched right now.");
@@ -1144,4 +1360,7 @@ export { app };
 export default {
   fetch: (request: Request, env: Bindings, executionCtx: ExecutionContext) =>
     app.fetch(request, env, executionCtx),
+  scheduled: (_event: ScheduledController, env: Bindings, ctx: ExecutionContext) => {
+    ctx.waitUntil(processDocumentJobs(env));
+  },
 };

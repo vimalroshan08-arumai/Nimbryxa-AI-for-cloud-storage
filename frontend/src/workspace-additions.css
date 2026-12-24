@@ -1,0 +1,41 @@
+.folder-card-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.folder-card-wrap .folder-card { flex: 1; }
+.folder-breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 8px 0 12px;
+}
+.folder-breadcrumbs span { display: inline-flex; align-items: center; gap: 5px; }
+.file-row__name input[type="checkbox"],
+.file-toolbar input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  accent-color: var(--amber);
+}
+button.source-chip {
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+button.source-chip:hover { border-color: var(--amber); color: var(--text); }
+.ai-filters { margin: 10px 0; color: var(--muted-strong); }
+.ai-filters summary { cursor: pointer; }
+.ai-filters[open] { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ai-filters[open] summary { flex-basis: 100%; }
+.ai-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.ai-filters select, .ai-filters input {
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}

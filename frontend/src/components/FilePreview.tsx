@@ -8,11 +8,12 @@ type Props = {
   onClose: () => void;
   sourceUrl?: string;
   downloadUrl?: string;
+  initialPage?: number | null;
 };
 
 const OfficeLayoutPreview = lazy(() => import("./OfficeLayoutPreview"));
 
-export default function FilePreview({ file, onClose, sourceUrl, downloadUrl }: Props) {
+export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, initialPage }: Props) {
   const [url, setUrl] = useState("");
   const [download, setDownload] = useState("");
   const [text, setText] = useState("");
@@ -99,9 +100,9 @@ export default function FilePreview({ file, onClose, sourceUrl, downloadUrl }: P
         {!loading && error && <p className="inline-notice inline-notice--error" role="alert">{error}</p>}
         {!loading && !error && isImage && <img className="preview-image" style={{ transform: `scale(${zoom})` }} src={url} alt={`Preview of ${file.name}`} onError={() => setError("The image is missing or its secure link has expired.")} />}
         {!loading && !error && isVideo && <video className="preview-video" src={url} controls preload="metadata" onError={() => setError("The video is missing or its secure link has expired.")}>Your browser cannot play this video format.</video>}
-        {!loading && !error && isPdf && <iframe className="preview-pdf" title={`PDF preview of ${file.name}`} src={url} onError={() => setError("The PDF could not be opened. Its secure link may have expired.")} />}
+        {!loading && !error && isPdf && <iframe className="preview-pdf" title={`PDF preview of ${file.name}`} src={initialPage && initialPage > 0 ? `${url}#page=${initialPage}` : url} onError={() => setError("The PDF could not be opened. Its secure link may have expired.")} />}
         {!loading && !error && isText && <pre className="preview-text">{text}</pre>}
-        {!loading && !error && isOfficePreview && <Suspense fallback={<p className="empty-state"><LoaderCircle className="spin" size={20} aria-hidden="true" /> Loading Office layout renderer…</p>}><OfficeLayoutPreview url={url} mimeType={file.mime_type} name={file.name} /></Suspense>}
+        {!loading && !error && isOfficePreview && <Suspense fallback={<p className="empty-state"><LoaderCircle className="spin" size={20} aria-hidden="true" /> Loading Office layout renderer…</p>}><OfficeLayoutPreview url={url} mimeType={file.mime_type} name={file.name} initialPage={initialPage} /></Suspense>}
         {!loading && !error && !isImage && !isVideo && !isPdf && !isText && !isOfficePreview && (
           <div className="empty-state">
             <p>This file type cannot be previewed in the browser. Download it to open in a compatible app.</p>

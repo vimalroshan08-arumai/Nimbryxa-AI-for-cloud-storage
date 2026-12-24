@@ -68,18 +68,40 @@ export async function extractDocumentPages(
   const document = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
   const pages: Array<{ text: string; page: number | null }> = [];
   let totalCharacters = 0;
+  let ocrCount = 0;
+  let ocr: Awaited<ReturnType<typeof import("./ocr")["createOcrWorker"]>> | undefined;
+  try {
   for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
     const page = await document.getPage(pageNumber);
     const content = await page.getTextContent();
-    const text = content.items
+    let text = content.items
       .map((item) => ("str" in item ? item.str : ""))
       .join(" ")
       .trim();
+    if (!text && ocrCount >= 20) throw new Error("This PDF exceeds the 20 scanned-page OCR limit.");
+    if (!text) {
+      ocrCount += 1;
+      const viewport = page.getViewport({ scale: 1 });
+      const scaled = page.getViewport({ scale: Math.min(2, 1800 / Math.max(viewport.width, viewport.height)) });
+      const canvas = window.document.createElement("canvas");
+      canvas.width = Math.ceil(scaled.width);
+      canvas.height = Math.ceil(scaled.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser cannot render scanned PDF pages.");
+      const { createOcrWorker } = await import("./ocr");
+      ocr ??= await createOcrWorker();
+      await page.render({ canvas, canvasContext: context, viewport: scaled }).promise;
+      text = (await ocr.recognize(canvas)).data.text.trim();
+    }
     totalCharacters += text.length;
     if (totalCharacters > maxCharacters) {
       throw new Error("PDF text exceeds the 120,000-character indexing limit.");
     }
     if (text) pages.push({ text, page: pageNumber });
+  }
+  } finally {
+    await ocr?.terminate();
+    await document.destroy();
   }
   return pages;
 }

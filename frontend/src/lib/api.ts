@@ -31,6 +31,12 @@ export interface FileRecord {
   updated_at: string;
   deleted_at: string | null;
   indexed_at: string | null;
+  indexing_status?: "pending" | "queued" | "processing" | "completed" | "failed";
+  indexing_attempts?: number;
+  indexing_pipeline_version?: number;
+  is_favorite?: boolean;
+  tags?: string[];
+  indexing_error?: string | null;
   embedding_model?: string | null;
   summary_short: string | null;
   summary_detailed: string | null;
@@ -41,6 +47,7 @@ export interface FolderRecord {
   id: string;
   name: string;
   color: string;
+  parent_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -83,6 +90,13 @@ export interface SearchResult {
   page_number: number | null;
   similarity?: number;
 }
+
+export type SearchScope = {
+  folderId?: string;
+  fileId?: string;
+  kind?: "documents" | "images" | "videos";
+  modifiedAfter?: string;
+};
 
 export type SupportLanguage = "en" | "ta";
 
@@ -170,6 +184,8 @@ export function listFiles(
     folderId?: string;
     search?: string;
     trash?: boolean;
+    favorites?: boolean;
+    tag?: string;
     signal?: AbortSignal;
     limit?: number;
   } = {},
@@ -179,11 +195,29 @@ export function listFiles(
   if (options.folderId) params.set("folder_id", options.folderId);
   if (options.search) params.set("search", options.search);
   if (options.trash) params.set("trash", "true");
+  if (options.favorites) params.set("favorites", "true");
+  if (options.tag) params.set("tag", options.tag);
   return requestJson(`/api/files?${params}`, token, { signal: options.signal });
 }
 
 export function listFolders(token: string): Promise<{ items: FolderRecord[] }> {
   return requestJson("/api/folders", token);
+}
+
+export function getFile(token: string, id: string): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${encodeURIComponent(id)}`, token);
+}
+
+export function setFavorite(token: string, id: string, isFavorite: boolean): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${encodeURIComponent(id)}`, token, {
+    method: "PATCH", body: JSON.stringify({ is_favorite: isFavorite }),
+  });
+}
+
+export function setFileTags(token: string, id: string, tags: string[]): Promise<{ file: FileRecord }> {
+  return requestJson(`/api/files/${encodeURIComponent(id)}`, token, {
+    method: "PATCH", body: JSON.stringify({ tags }),
+  });
 }
 
 export function listShares(token: string): Promise<{ items: ShareRecord[] }> {
@@ -232,11 +266,21 @@ export async function askSupport(
   return result;
 }
 
-export function createFolder(token: string, name: string): Promise<{ folder: FolderRecord }> {
+export function createFolder(token: string, name: string, parentId: string | null = null): Promise<{ folder: FolderRecord }> {
   return requestJson("/api/folders", token, {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, parent_id: parentId }),
   });
+}
+
+export function updateFolder(token: string, id: string, changes: { name: string; parent_id: string | null }): Promise<{ folder: FolderRecord }> {
+  return requestJson(`/api/folders/${encodeURIComponent(id)}`, token, {
+    method: "PATCH", body: JSON.stringify(changes),
+  });
+}
+
+export function deleteFolder(token: string, id: string): Promise<void> {
+  return requestJson(`/api/folders/${encodeURIComponent(id)}`, token, { method: "DELETE" });
 }
 
 export function renameFile(token: string, id: string, name: string): Promise<{ file: FileRecord }> {
@@ -304,11 +348,13 @@ export function createFileRecord(
   });
 }
 
+type IndexResult = { indexed: number; cached: boolean; queued?: boolean; mode?: "keyword" };
+
 export function indexFile(
   token: string,
   id: string,
   pages: Array<{ text: string; page: number | null }>,
-): Promise<{ indexed: number; cached: boolean; mode?: "keyword" }> {
+): Promise<IndexResult> {
   return requestJson(`/api/files/${id}/index`, token, {
     method: "POST",
     body: JSON.stringify({ pages }),
@@ -319,10 +365,11 @@ export function indexMediaFile(
   token: string,
   id: string,
   frames: Array<{ dataUrl: string; seconds?: number }>,
-): Promise<{ indexed: number; cached: boolean; mode?: "keyword" }> {
+  ocrText = "",
+): Promise<IndexResult> {
   return requestJson(`/api/files/${id}/index-media`, token, {
     method: "POST",
-    body: JSON.stringify({ frames }),
+    body: JSON.stringify({ frames, ocrText }),
   });
 }
 
@@ -330,10 +377,11 @@ export function searchFiles(
   token: string,
   query: string,
   signal?: AbortSignal,
+  scope?: SearchScope,
 ): Promise<{ results: SearchResult[]; semantic: boolean }> {
   return requestJson("/api/search", token, {
     method: "POST",
-    body: JSON.stringify({ query, limit: 20 }),
+    body: JSON.stringify({ query, limit: 20, scope }),
     signal,
   });
 }
@@ -354,6 +402,7 @@ export function askFiles(
   token: string,
   question: string,
   language: "en" | "ta",
+  scope?: SearchScope,
 ): Promise<{
   answer: string;
   sources: Array<{
@@ -365,7 +414,7 @@ export function askFiles(
 }> {
   return requestJson("/api/chat", token, {
     method: "POST",
-    body: JSON.stringify({ question, language }),
+    body: JSON.stringify({ question, language, scope }),
   });
 }
 

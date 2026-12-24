@@ -82,3 +82,13 @@ export async function prepareMediaFrames(file: File): Promise<Array<{ dataUrl: s
     URL.revokeObjectURL(objectUrl);
   }
 }
+
+export async function prepareMediaIndex(file: File) {
+  const frames = await prepareMediaFrames(file);
+  let text = "";
+  if (file.type.startsWith("image/")) {
+    const { extractImageText } = await import("./ocr");
+    text = await extractImageText(file);
+  }
+  return { frames, text };
+}

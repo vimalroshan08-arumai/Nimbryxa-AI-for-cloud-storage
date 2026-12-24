@@ -13,6 +13,7 @@ export default function FloatingAssistant({
   onMinimize,
   onClose,
   restoreFocusOnClose = true,
+  onOpenSource,
 }: {
   token: string;
   initiallyOpen?: boolean;
@@ -22,6 +23,7 @@ export default function FloatingAssistant({
   onMinimize?: () => void;
   onClose?: () => void;
   restoreFocusOnClose?: boolean;
+  onOpenSource?: (id: string, page: number | null) => void;
 }) {
   const [internalOpen, setInternalOpen] = useState(initiallyOpen);
   const [internalMinimized, setInternalMinimized] = useState(false);
@@ -89,7 +91,7 @@ export default function FloatingAssistant({
         </header>
         <div className="floating-assistant__body">
           <Suspense fallback={<div className="floating-assistant__loading"><LoaderCircle className="spin" size={18} /> Loading Ask My Files…</div>}>
-            <AIWorkspace token={token} mode="chat" />
+            <AIWorkspace token={token} mode="chat" onOpenSource={onOpenSource} />
           </Suspense>
         </div>
       </aside>

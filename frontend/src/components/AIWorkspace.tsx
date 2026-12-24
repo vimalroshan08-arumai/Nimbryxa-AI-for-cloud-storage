@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, Search, Send, MessageSquareText } from "lucide-react";
-import { askFiles, searchFiles, type SearchResult } from "../lib/api";
+import { askFiles, listFiles, listFolders, searchFiles, type FileRecord, type FolderRecord, type SearchResult, type SearchScope } from "../lib/api";
 
 type Props = {
   token: string;
   mode: "search" | "chat";
   initialQuery?: string;
+  onOpenSource?: (id: string, page: number | null) => void;
 };
 
 type ChatMessage = {
@@ -19,7 +20,7 @@ type ChatMessage = {
   }>;
 };
 
-export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
+export default function AIWorkspace({ token, mode, initialQuery = "", onOpenSource }: Props) {
   const [language, setLanguage] = useState<"en" | "ta">("en");
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -30,7 +31,46 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
   const [question, setQuestion] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [folders, setFolders] = useState<FolderRecord[]>([]);
+  const [scopeFiles, setScopeFiles] = useState<FileRecord[]>([]);
+  const [fileCursor, setFileCursor] = useState<string | null>(null);
+  const [folderId, setFolderId] = useState("");
+  const [fileId, setFileId] = useState("");
+  const [kind, setKind] = useState<NonNullable<SearchScope["kind"]> | "">("");
+  const [after, setAfter] = useState("");
+  const [filterError, setFilterError] = useState("");
+  const scope = useMemo<SearchScope | undefined>(() => {
+    const value: SearchScope = {};
+    if (folderId) value.folderId = folderId;
+    if (fileId) value.fileId = fileId;
+    if (kind) value.kind = kind;
+    if (after) value.modifiedAfter = new Date(`${after}T00:00:00`).toISOString();
+    return Object.keys(value).length ? value : undefined;
+  }, [folderId, fileId, kind, after]);
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    let active = true;
+    setFilterError("");
+    void Promise.all([listFolders(token), listFiles(token)]).then(([folderPage, filePage]) => {
+      if (!active) return;
+      setFolders(folderPage.items);
+      setScopeFiles(filePage.items);
+      setFileCursor(filePage.nextCursor);
+    }).catch(() => { if (active) setFilterError("File and folder filters could not be loaded."); });
+    return () => { active = false; };
+  }, [filtersOpen, token]);
+
+  async function loadMoreScopeFiles() {
+    if (!fileCursor) return;
+    try {
+      const page = await listFiles(token, { cursor: fileCursor });
+      setScopeFiles((current) => [...current, ...page.items]);
+      setFileCursor(page.nextCursor);
+    } catch { setFilterError("More files could not be loaded."); }
+  }
 
   useEffect(() => {
     if (mode === "search" && initialQuery) setQuery(initialQuery);
@@ -49,7 +89,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
     const timeout = window.setTimeout(() => {
       setSearchState("loading");
       setSearchError("");
-      void searchFiles(token, term, controller.signal)
+      void searchFiles(token, term, controller.signal, scope)
         .then((response) => {
           setResults(response.results);
           setSearchState("idle");
@@ -64,7 +104,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [mode, query, searchRetry, token]);
+  }, [mode, query, searchRetry, token, scope]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -78,7 +118,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
     setChatError("");
     setQuestion("");
     try {
-      const response = await askFiles(token, prompt, language);
+      const response = await askFiles(token, prompt, language, scope);
       setMessages((current) => [...current, {
         question: prompt,
         answer: response.answer,
@@ -111,6 +151,23 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
           </select>
         </label>
       </header>
+
+      <details className="ai-filters" onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
+        <summary>Choose sources and filters</summary>
+        <label>Folder <select value={folderId} onChange={(event) => { setFolderId(event.target.value); setFileId(""); }}>
+          <option value="">All folders</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+        </select></label>
+        <label>File <select value={fileId} onChange={(event) => { setFileId(event.target.value); setFolderId(""); }}>
+          <option value="">All files</option>{scopeFiles.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
+        </select></label>
+        {fileCursor && <button type="button" className="text-button" onClick={() => void loadMoreScopeFiles()}>More files</button>}
+        <label>Type <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+          <option value="">All types</option><option value="documents">Documents</option><option value="images">Images</option><option value="videos">Videos</option>
+        </select></label>
+        <label>Modified since <input type="date" value={after} onChange={(event) => setAfter(event.target.value)} /></label>
+        {scope && <button type="button" className="text-button" onClick={() => { setFolderId(""); setFileId(""); setKind(""); setAfter(""); }}>Clear filters</button>}
+        {filterError && <p role="alert">{filterError}</p>}
+      </details>
 
       {mode === "search" ? (
         <div className="ai-search">
@@ -145,7 +202,7 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
             {results.map((result, index) => (
               <article className="search-result" key={`${result.file_id}-${index}`}>
                 <div className="search-result__meta">
-                  <span>{result.file_name}</span>
+                  {onOpenSource ? <button className="source-chip" type="button" onClick={() => onOpenSource(result.file_id, result.page_number)}>{result.file_name}</button> : <span>{result.file_name}</span>}
                   {result.page_number && <span>Page {result.page_number}</span>}
                 </div>
                 <p>{result.content}</p>
@@ -177,9 +234,9 @@ export default function AIWorkspace({ token, mode, initialQuery = "" }: Props) {
                     <div className="chat-sources">
                       <span>Sources</span>
                       {message.sources.map((source) => (
-                        <span className="source-chip" key={`${source.file_id}-${source.index}`}>
+                        <button className="source-chip" type="button" key={`${source.file_id}-${source.index}`} onClick={() => onOpenSource?.(source.file_id, source.page_number)} disabled={!onOpenSource}>
                           [{source.index}] {source.file_name}{source.page_number ? ` · p. ${source.page_number}` : ""}
-                        </span>
+                        </button>
                       ))}
                     </div>
                   )}

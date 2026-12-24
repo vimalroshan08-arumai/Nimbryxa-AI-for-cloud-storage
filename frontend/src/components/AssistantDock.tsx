@@ -12,6 +12,7 @@ export default function AssistantDock({
   filesMinimized = false,
   onMinimizeFiles,
   onRestoreFiles,
+  onOpenSource,
 }: {
   token?: string;
   initiallyOpen?: boolean;
@@ -20,6 +21,7 @@ export default function AssistantDock({
   filesMinimized?: boolean;
   onMinimizeFiles?: () => void;
   onRestoreFiles?: () => void;
+  onOpenSource?: (id: string, page: number | null) => void;
 }) {
   const [localActive, setLocalActive] = useState<ActiveAssistant>(() => token && initiallyOpen ? "files" : null);
   const active = controlledActive !== undefined ? controlledActive : localActive;
@@ -42,6 +44,7 @@ export default function AssistantDock({
           open={active === "files"}
           minimized={filesMinimized}
           onOpen={openFiles}
+          onOpenSource={onOpenSource}
           onMinimize={() => {
             onMinimizeFiles?.();
             setActive(null);

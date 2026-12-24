@@ -34,6 +34,7 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
+  Star,
   Sun,
   Trash2,
   Upload,
@@ -45,15 +46,19 @@ import type { Session } from "@supabase/supabase-js";
 import PublicHome from "./components/PublicHome";
 import AssistantDock from "./components/AssistantDock";
 import DownloadDialog, { detectDownloadPlatform, type DownloadPlatform } from "./components/DownloadDialog";
+import "./workspace-additions.css";
 import {
   checkDuplicate,
   createFileRecord,
   createFolder,
+  deleteFolder,
+  updateFolder,
   createShare,
   fileTypeLabel,
   formatBytes,
   getConfiguredMaxUploadBytes,
   getAdminOverview,
+  getFile,
   getStorageUsage,
   hasSupabaseConfig,
   indexFile,
@@ -69,6 +74,8 @@ import {
   purgeFile,
   safeFileName,
   setFileCategory,
+  setFavorite,
+  setFileTags,
   signedFileUrl,
   suggestCategory,
   summarizeFile,
@@ -85,10 +92,11 @@ import {
 } from "./lib/api";
 
 const AIWorkspace = lazy(() => import("./components/AIWorkspace"));
+const ActivityHistory = lazy(() => import("./components/ActivityHistory"));
 const FilePreview = lazy(() => import("./components/FilePreview"));
 const SpeechControls = lazy(() => import("./components/SpeechControls"));
 
-type PageId = "dashboard" | "files" | "recent" | "shared" | "search" | "chat" | "trash" | "settings" | "admin";
+type PageId = "dashboard" | "files" | "favorites" | "recent" | "shared" | "search" | "chat" | "trash" | "activity" | "settings" | "admin";
 type DialogMode = "rename" | "move" | "share" | "folder" | null;
 type Toast = { id: number; tone: "success" | "error" | "info"; message: string };
 type UploadItem = { id: string; name: string; progress: number; status: "uploading" | "done" | "error"; message?: string };
@@ -99,7 +107,9 @@ const navigation: Array<{ label: string; items: Array<{ id: PageId; label: strin
     items: [
       { id: "dashboard", label: "Home", icon: Home },
       { id: "files", label: "My files", icon: Folder },
+      { id: "favorites", label: "Favorites", icon: Star },
       { id: "recent", label: "Recent", icon: Clock3 },
+      { id: "activity", label: "Activity", icon: Activity },
       { id: "shared", label: "Shared links", icon: Share2 },
     ],
   },
@@ -119,7 +129,9 @@ const navigation: Array<{ label: string; items: Array<{ id: PageId; label: strin
 const pageCopy: Record<PageId, { title: string; description: string }> = {
   dashboard: { title: "Your files", description: "Folders and recent files, all in one place." },
   files: { title: "My files", description: "Browse and organize your private files." },
+  favorites: { title: "Favorites", description: "Your starred files, ready to open." },
   recent: { title: "Recent", description: "Pick up where you left off." },
+  activity: { title: "Activity", description: "Review recent changes in your workspace." },
   shared: { title: "Shared links", description: "Manage links you have created and revoke access at any time." },
   search: { title: "AI Search", description: "Find documents by name or meaning." },
   chat: { title: "Ask My Files", description: "Ask questions about your indexed documents." },
@@ -804,7 +816,7 @@ function Sidebar({ page, setPage, open, onClose, collapsed, onToggleCollapsed, f
   );
 }
 
-function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onTrash, onRestore, onPurge, onDownload, onUpload, onCreateFolder, emptyTitle, emptyMessage, viewMode = "list" }: {
+function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onTrash, onRestore, onPurge, onDownload, onFavorite, selectedIds, onSelect, onUpload, onCreateFolder, emptyTitle, emptyMessage, viewMode = "list" }: {
   files: FileRecord[];
   onPreview: (file: FileRecord) => void;
   onInspect: (file: FileRecord) => void;
@@ -815,6 +827,9 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
   onRestore: (file: FileRecord) => void;
   onPurge: (file: FileRecord) => void;
   onDownload: (file: FileRecord) => void;
+  onFavorite: (file: FileRecord) => void;
+  selectedIds?: Set<string>;
+  onSelect?: (id: string) => void;
   onUpload?: () => void;
   onCreateFolder?: () => void;
   emptyTitle?: string;
@@ -847,6 +862,7 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
       {files.map((file) => (
         <article className={`file-row ${viewMode === "grid" ? "file-row--card" : ""}`} data-type={fileTypeLabel(file.mime_type)} key={file.id}>
           <div className="file-row__name">
+            {onSelect && <input type="checkbox" aria-label={`Select ${file.name}`} checked={selectedIds?.has(file.id) ?? false} onChange={() => onSelect(file.id)} />}
             <button className="file-type-icon" type="button" onClick={() => onPreview(file)} aria-label={`Preview ${file.name}`}>
               {fileIcon(file)}
             </button>
@@ -871,6 +887,7 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
                 </>
               ) : (
                 <>
+                  <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onFavorite(file); }}><Star size={14} fill={file.is_favorite ? "currentColor" : "none"} /> {file.is_favorite ? "Remove from favorites" : "Add to favorites"}</button>
                   <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onRename(file); }}><Pencil size={14} /> Rename</button>
                   <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onMove(file); }}><FolderPlus size={14} /> Move to folder</button>
                   <button type="button" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onShare(file); }}><Share2 size={14} /> Create share link</button>
@@ -885,10 +902,11 @@ function FileTable({ files, onPreview, onInspect, onRename, onMove, onShare, onT
   );
 }
 
-function FolderGrid({ folders, selectedId, onSelect }: {
+function FolderGrid({ folders, selectedId, onSelect, onManage }: {
   folders: FolderRecord[];
   selectedId: string;
   onSelect: (folder: FolderRecord) => void;
+  onManage?: (folder: FolderRecord) => void;
 }) {
   if (!folders.length) return null;
   return (
@@ -896,10 +914,10 @@ function FolderGrid({ folders, selectedId, onSelect }: {
       {folders.map((folder) => {
         const selected = selectedId === folder.id;
         return (
+          <div className="folder-card-wrap" key={folder.id}>
           <button
             className={`folder-card ${selected ? "folder-card--selected" : ""}`}
             type="button"
-            key={folder.id}
             aria-pressed={selected}
             aria-label={`${selected ? "Clear filter for" : "Open"} folder ${folder.name}`}
             onClick={() => onSelect(folder)}
@@ -908,10 +926,23 @@ function FolderGrid({ folders, selectedId, onSelect }: {
             <span className="folder-card__name">{folder.name}</span>
             {selected ? <span className="folder-card__current">Current</span> : <ChevronRight size={15} aria-hidden="true" />}
           </button>
+          {onManage && <button className="icon-button" type="button" aria-label={`Manage folder ${folder.name}`} onClick={() => onManage(folder)}><Pencil size={15} /></button>}
+          </div>
         );
       })}
     </div>
   );
+}
+
+function folderIsInside(id: string, ancestor: string, folders: FolderRecord[]): boolean {
+  const seen = new Set<string>();
+  let current: string | null | undefined = id;
+  while (current && !seen.has(current)) {
+    if (current === ancestor) return true;
+    seen.add(current);
+    current = folders.find((folder) => folder.id === current)?.parent_id;
+  }
+  return false;
 }
 
 function UploadQueue({ uploads }: { uploads: UploadItem[] }) {
@@ -974,6 +1005,10 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [folderFilter, setFolderFilter] = useState("");
+  const [tagFilter, setTagFilter] = useState("");
+  const [tagDraft, setTagDraft] = useState("");
+  const [fileTags, setFileTagsInput] = useState("");
+  const [tagsBusy, setTagsBusy] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [sortMode, setSortMode] = useState<"updated" | "name" | "size">("updated");
   const [dialog, setDialog] = useState<DialogMode>(null);
@@ -984,6 +1019,14 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [shareResult, setShareResult] = useState<{ id: string; url: string; expires_at: string } | null>(null);
   const [shareExpiryDays, setShareExpiryDays] = useState(7);
   const [previewFile, setPreviewFile] = useState<FileRecord | null>(null);
+  const [previewPage, setPreviewPage] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkFolder, setBulkFolder] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<FolderRecord | null>(null);
+  const [folderName, setFolderName] = useState("");
+  const [folderParent, setFolderParent] = useState("");
+  const [folderBusy, setFolderBusy] = useState(false);
   const [inspectedFile, setInspectedFile] = useState<FileRecord | null>(null);
   const [summary, setSummary] = useState("");
   const [summaryMode, setSummaryMode] = useState<"short" | "detailed">("short");
@@ -1005,6 +1048,21 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const token = session.access_token;
 
   const isTrash = page === "trash";
+  const isFavorites = page === "favorites";
+  const folderTrail = useMemo(() => {
+    const trail: FolderRecord[] = [];
+    let id: string | null | undefined = folderFilter;
+    while (id && !trail.some((folder) => folder.id === id)) {
+      const folder = folders.find((item) => item.id === id);
+      if (!folder) break;
+      trail.unshift(folder);
+      id = folder.parent_id;
+    }
+    return trail;
+  }, [folderFilter, folders]);
+  useEffect(() => { setSelectedIds(new Set()); setBulkFolder(""); }, [page, folderFilter, debouncedQuery, tagFilter]);
+  useEffect(() => { if (page !== "files") { setTagFilter(""); setTagDraft(""); } }, [page]);
+  useEffect(() => { if (page !== "files" && page !== "dashboard") setFolderFilter(""); }, [page]);
 
   function openDownloads(platform: DownloadPlatform = detectDownloadPlatform()) {
     setDownloadPlatform(platform);
@@ -1035,7 +1093,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           const page = await listFiles(token, { cursor, limit: 50, signal: controller.signal });
           for (const file of page.items) {
             if (controller.signal.aborted) return;
-            if (!isIndexable(file) || (file.indexed_at && file.embedding_model && file.embedding_model !== "local:lexical-v1" && file.embedding_model !== "legacy:untracked")) continue;
+            if (!isIndexable(file) || ["queued", "processing", "failed"].includes(file.indexing_status ?? "") || (file.indexed_at && (file.indexing_pipeline_version ?? 1) >= 2 && file.embedding_model && file.embedding_model !== "local:lexical-v1" && file.embedding_model !== "legacy:untracked")) continue;
             if (indexed === 0 && failed === 0) notify("info", "Preparing documents for search in the background.");
             try {
               const url = await signedFileUrl(file);
@@ -1043,21 +1101,22 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               if (!response.ok) throw new Error("Could not download the document.");
               const blob = await response.blob();
               const localFile = new File([blob], file.name, { type: file.mime_type });
+              let queued = false;
               if (isMedia(localFile)) {
-                const { prepareMediaFrames } = await import("./lib/mediaIndex");
-                const frames = await prepareMediaFrames(localFile);
+                const { prepareMediaIndex } = await import("./lib/mediaIndex");
+                const { frames, text } = await prepareMediaIndex(localFile);
                 if (controller.signal.aborted) continue;
-                await indexMediaFile(token, file.id, frames);
+                queued = Boolean((await indexMediaFile(token, file.id, frames, text)).queued);
               } else {
                 const { extractDocumentPages } = await import("./lib/documentText");
                 const pages = await extractDocumentPages(localFile);
                 if (!pages.length || controller.signal.aborted) continue;
-                await indexFile(token, file.id, pages);
+                queued = Boolean((await indexFile(token, file.id, pages)).queued);
               }
               indexed += 1;
               if (!controller.signal.aborted) {
                 setFiles((current) => current.map((item) => item.id === file.id
-                  ? { ...item, indexed_at: new Date().toISOString() } : item));
+                  ? { ...item, ...(queued ? { indexing_status: "queued" as const } : { indexed_at: new Date().toISOString() }) } : item));
               }
             } catch (error) {
               if (!controller.signal.aborted) {
@@ -1069,7 +1128,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           cursor = page.nextCursor ?? undefined;
         } while (cursor && !controller.signal.aborted);
         if (!controller.signal.aborted && (indexed || failed)) {
-          notify(failed ? "info" : "success", `Search preparation finished. ${indexed} indexed, ${failed} failed.`);
+          notify(failed ? "info" : "success", `Search preparation submitted. ${indexed} files, ${failed} failed.`);
         }
       })().catch((error: unknown) => {
         if (!controller.signal.aborted) console.warn("Background indexing could not list files", error);
@@ -1080,6 +1139,8 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const refreshFiles = useCallback(async () => {
     const result = await listFiles(token, {
       trash: isTrash,
+      favorites: isFavorites,
+      tag: tagFilter || undefined,
       folderId: folderFilter || undefined,
       search: debouncedQuery || undefined,
     });
@@ -1087,7 +1148,18 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     setCursor(result.nextCursor);
     setListError("");
     return result;
-  }, [debouncedQuery, folderFilter, isTrash, token]);
+  }, [debouncedQuery, folderFilter, isTrash, isFavorites, tagFilter, token]);
+
+  const hasProcessingFiles = files.some((file) => file.indexing_status === "queued" || file.indexing_status === "processing");
+  useEffect(() => {
+    if (!hasProcessingFiles) return;
+    const timer = window.setInterval(() => {
+      void refreshFiles().then((result) => {
+        setInspectedFile((current) => current ? result.items.find((file) => file.id === current.id) ?? current : null);
+      }).catch(() => undefined);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [hasProcessingFiles, refreshFiles]);
 
   const refreshOverview = useCallback(async () => {
     if (!supabase) return;
@@ -1139,6 +1211,8 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     setListError("");
     void listFiles(token, {
       trash: isTrash,
+      favorites: isFavorites,
+      tag: tagFilter || undefined,
       folderId: folderFilter || undefined,
       search: debouncedQuery || undefined,
       signal: controller.signal,
@@ -1159,7 +1233,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       active = false;
       controller.abort();
     };
-  }, [debouncedQuery, folderFilter, isTrash, token]);
+  }, [debouncedQuery, folderFilter, isTrash, isFavorites, tagFilter, token]);
 
   useEffect(() => {
     void refreshOverview();
@@ -1299,6 +1373,37 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     }
   }
 
+  async function runBulk(action: "favorite" | "move" | "trash" | "restore" | "purge") {
+    if (bulkBusy || !selectedIds.size || (action === "move" && !bulkFolder)) return;
+    if (action === "purge" && !window.confirm("Permanently delete the selected files? This cannot be undone.")) return;
+    if (action === "trash" && !window.confirm("Move the selected files to Trash?")) return;
+    const selected = files.filter((file) => selectedIds.has(file.id));
+    const failed = new Set<string>();
+    setBulkBusy(true);
+    try {
+      for (const file of selected) {
+        try {
+          if (action === "favorite") await setFavorite(token, file.id, true);
+          if (action === "move") await moveFile(token, file.id, bulkFolder === "root" ? null : bulkFolder);
+          if (action === "trash") await trashFile(token, file.id);
+          if (action === "restore") await restoreFile(token, file.id);
+          if (action === "purge") await purgeFile(token, file.id);
+          if (action !== "favorite") await writeLog(action === "purge" ? "permanent_delete" : action, file.id);
+        } catch {
+          failed.add(file.id);
+        }
+      }
+      setSelectedIds(failed);
+      await refreshFiles();
+      await refreshOverview();
+      notify(failed.size ? "info" : "success", `${selected.length - failed.size} completed, ${failed.size} failed.`);
+    } catch (error) {
+      notify("error", messageOf(error, "The file list could not be refreshed."));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   async function loadMore() {
     if (!cursor || moreLoading) return;
     setMoreLoading(true);
@@ -1306,6 +1411,8 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       const result = await listFiles(token, {
         cursor,
         trash: isTrash,
+        favorites: isFavorites,
+        tag: tagFilter || undefined,
         folderId: folderFilter || undefined,
         search: debouncedQuery || undefined,
       });
@@ -1338,7 +1445,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     setDialogBusy(true);
     try {
       if (dialog === "folder") {
-        await createFolder(token, formValue.trim());
+        await createFolder(token, formValue.trim(), folderFilter || null);
         notify("success", `Folder “${formValue.trim()}” created.`);
         await refreshOverview();
       } else if (dialog === "rename" && dialogFile) {
@@ -1357,6 +1464,33 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       notify("error", messageOf(error, "That change could not be saved."));
     } finally {
       setDialogBusy(false);
+    }
+  }
+
+  function manageFolder(folder: FolderRecord) {
+    setEditingFolder(folder);
+    setFolderName(folder.name);
+    setFolderParent(folder.parent_id ?? "");
+  }
+
+  async function saveFolder(remove = false) {
+    if (!editingFolder || folderBusy || (!remove && !folderName.trim())) return;
+    if (remove && !window.confirm("Delete this empty folder?")) return;
+    setFolderBusy(true);
+    try {
+      if (remove) {
+        await deleteFolder(token, editingFolder.id);
+        if (folderFilter === editingFolder.id) setFolderFilter(editingFolder.parent_id ?? "");
+      } else {
+        await updateFolder(token, editingFolder.id, { name: folderName.trim(), parent_id: folderParent || null });
+      }
+      setEditingFolder(null);
+      await refreshOverview();
+      notify("success", remove ? "Folder deleted." : "Folder updated.");
+    } catch (error) {
+      notify("error", messageOf(error, "Folder could not be updated. Only empty folders can be deleted."));
+    } finally {
+      setFolderBusy(false);
     }
   }
 
@@ -1382,11 +1516,13 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       return;
     }
     if (action === "preview") {
+      setPreviewPage(null);
       setPreviewFile(file);
       return;
     }
     if (action === "inspect") {
       setInspectedFile(file);
+      setFileTagsInput((file.tags ?? []).join(", "));
       setSummary(file.summary_short ?? "");
       setSummaryMode("short");
       setSummaryError("");
@@ -1427,6 +1563,33 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       } catch (error) {
         notify("error", messageOf(error, "The file could not be restored."));
       }
+    }
+  }
+
+  async function openSource(id: string, pageNumber: number | null) {
+    try {
+      const { file } = await getFile(token, id);
+      setPreviewPage(pageNumber);
+      setPreviewFile(file);
+    } catch (error) {
+      notify("error", messageOf(error, "This source file is no longer available."));
+    }
+  }
+
+  async function saveTags() {
+    if (!inspectedFile || tagsBusy) return;
+    setTagsBusy(true);
+    try {
+      const tags = fileTags.split(",").map((tag) => tag.trim()).filter(Boolean);
+      const { file } = await setFileTags(token, inspectedFile.id, tags);
+      setInspectedFile(file);
+      setFileTagsInput((file.tags ?? []).join(", "));
+      setFiles((current) => current.map((item) => item.id === file.id ? file : item));
+      notify("success", "Tags saved.");
+    } catch (error) {
+      notify("error", messageOf(error, "Tags could not be saved."));
+    } finally {
+      setTagsBusy(false);
     }
   }
 
@@ -1496,10 +1659,11 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       if (!response.ok) throw new Error("The private file could not be downloaded for indexing.");
       const blob = await response.blob();
       const localFile = new File([blob], file.name, { type: file.mime_type });
-      let result: { indexed: number; cached: boolean; mode?: "keyword" };
+      let result: { indexed: number; cached: boolean; queued?: boolean; mode?: "keyword" };
       if (isMedia(file)) {
-        const { prepareMediaFrames } = await import("./lib/mediaIndex");
-        result = await indexMediaFile(token, file.id, await prepareMediaFrames(localFile));
+        const { prepareMediaIndex } = await import("./lib/mediaIndex");
+        const { frames, text } = await prepareMediaIndex(localFile);
+        result = await indexMediaFile(token, file.id, frames, text);
       } else {
         const { extractDocumentPages } = await import("./lib/documentText");
         const pages = await extractDocumentPages(localFile);
@@ -1510,7 +1674,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         }
         result = await indexFile(token, file.id, pages);
       }
-      notify("success", result.cached ? "This file is already indexed for this version." : result.mode === "keyword" ? "File content indexed for keyword search." : "File content indexed for AI search.");
+      notify("success", result.queued ? "Indexing queued." : result.cached ? "This file is already indexed for this version." : result.mode === "keyword" ? "File content indexed for keyword search." : "File content indexed for AI search.");
       const refreshed = await refreshFiles();
       const updatedFile = refreshed.items.find((item) => item.id === file.id);
       if (updatedFile) setInspectedFile(updatedFile);
@@ -1582,17 +1746,18 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
           }
           if (isIndexable(uploadFile)) {
             try {
-              let result: { indexed: number; cached: boolean; mode?: "keyword" } | undefined;
+              let result: { indexed: number; cached: boolean; queued?: boolean; mode?: "keyword" } | undefined;
               if (isMedia(uploadFile)) {
-                const { prepareMediaFrames } = await import("./lib/mediaIndex");
-                result = await indexMediaFile(token, created.file.id, await prepareMediaFrames(uploadFile));
+                const { prepareMediaIndex } = await import("./lib/mediaIndex");
+                const { frames, text } = await prepareMediaIndex(uploadFile);
+                result = await indexMediaFile(token, created.file.id, frames, text);
               } else {
                 const { extractDocumentPages } = await import("./lib/documentText");
                 const pages = await extractDocumentPages(uploadFile);
                 if (pages.length) result = await indexFile(token, created.file.id, pages);
               }
               if (result) {
-                updateUpload({ message: result.mode === "keyword" ? "Stored and indexed for keyword search." : "Stored and indexed for AI." });
+                updateUpload({ message: result.queued ? "Stored securely. AI indexing queued." : result.mode === "keyword" ? "Stored and indexed for keyword search." : "Stored and indexed for AI." });
               } else {
                 updateUpload({ message: "Stored. No selectable text found; scanned PDFs need OCR." });
               }
@@ -1666,6 +1831,14 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   }
 
   const fileActions = {
+    onFavorite: (file: FileRecord) => {
+      void setFavorite(token, file.id, !file.is_favorite).then(({ file: updated }) => {
+        setFiles((current) => isFavorites && !updated.is_favorite
+          ? current.filter((item) => item.id !== updated.id)
+          : current.map((item) => item.id === updated.id ? updated : item));
+        notify("success", updated.is_favorite ? "Added to favorites." : "Removed from favorites.");
+      }).catch((error: unknown) => notify("error", messageOf(error, "Favorite could not be saved.")));
+    },
     onPreview: (file: FileRecord) => void handleFileAction("preview", file),
     onInspect: (file: FileRecord) => void handleFileAction("inspect", file),
     onRename: (file: FileRecord) => void handleFileAction("rename", file),
@@ -1801,10 +1974,11 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
                 )}
               </div>
               <FolderGrid
-                folders={folders}
+                folders={folders.filter((folder) => !folder.parent_id)}
                 selectedId={folderFilter}
+                onManage={manageFolder}
                 onSelect={(folder) => {
-                  setFolderFilter((current) => current === folder.id ? "" : folder.id);
+                  setFolderFilter(folder.id);
                   setQuery("");
                   setPage("files");
                 }}
@@ -1840,18 +2014,25 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             </section>
           )}
 
-          {(page === "files" || page === "recent" || page === "trash") && (
+          {(page === "files" || page === "favorites" || page === "recent" || page === "trash") && (
             <section className="file-browser section-block">
               {page === "files" && folders.length > 0 && (
                 <div className="file-browser__folders">
                   <div className="section-heading">
                     <div><h2>Folders</h2><p>Choose a folder to filter your files.</p></div>
                   </div>
+                  <nav className="folder-breadcrumbs" aria-label="Folder path">
+                    <button type="button" className="text-button" onClick={() => setFolderFilter("")}>All files</button>
+                    {folderTrail.map((folder) => <span key={folder.id}><ChevronRight size={14} aria-hidden="true" />
+                      <button type="button" className="text-button" onClick={() => setFolderFilter(folder.id)}>{folder.name}</button>
+                    </span>)}
+                  </nav>
                   <FolderGrid
-                    folders={folders}
+                    folders={folders.filter((folder) => (folder.parent_id ?? "") === folderFilter)}
                     selectedId={folderFilter}
+                    onManage={manageFolder}
                     onSelect={(folder) => {
-                      setFolderFilter((current) => current === folder.id ? "" : folder.id);
+                      setFolderFilter(folder.id);
                       setQuery("");
                     }}
                   />
@@ -1871,6 +2052,11 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
                     </label>
                   )}
                   {page === "trash" && <span className="muted-copy">Deleted files remain restorable until permanently removed.</span>}
+                  {page === "files" && <form className="select-control" onSubmit={(event) => { event.preventDefault(); setTagFilter(tagDraft.trim().toLowerCase()); }}>
+                    <input aria-label="Filter by tag" placeholder="Filter by tag" maxLength={40} value={tagDraft} onChange={(event) => setTagDraft(event.target.value)} />
+                    <button type="submit">Apply</button>
+                    {tagFilter && <button type="button" onClick={() => { setTagFilter(""); setTagDraft(""); }}>Clear</button>}
+                  </form>}
                   {page !== "trash" && (
                     <label className="select-control">
                       <span className="sr-only">Sort files</span>
@@ -1887,16 +2073,44 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
                   <button type="button" aria-pressed={viewMode === "grid"} onClick={() => setViewMode("grid")}>Grid</button>
                 </div>
               </div>
+              {files.length > 0 && (
+                <div className="file-toolbar" aria-label="Bulk file actions">
+                  <label><input type="checkbox" checked={files.every((file) => selectedIds.has(file.id))} disabled={bulkBusy}
+                    onChange={(event) => setSelectedIds(event.target.checked ? new Set(files.map((file) => file.id)) : new Set())} /> Select visible</label>
+                  {selectedIds.size > 0 && <>
+                    <span>{selectedIds.size} selected</span>
+                    {isTrash ? <>
+                      <button className="button button--secondary" type="button" disabled={bulkBusy} onClick={() => void runBulk("restore")}>Restore</button>
+                      <button className="button button--secondary" type="button" disabled={bulkBusy} onClick={() => void runBulk("purge")}>Delete permanently</button>
+                    </> : <>
+                      <button className="button button--secondary" type="button" disabled={bulkBusy} onClick={() => void runBulk("favorite")}>Favorite</button>
+                      <select aria-label="Bulk move destination" value={bulkFolder} disabled={bulkBusy} onChange={(event) => setBulkFolder(event.target.value)}>
+                        <option value="">Choose folder</option><option value="root">Root</option>
+                        {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+                      </select>
+                      <button className="button button--secondary" type="button" disabled={bulkBusy || !bulkFolder} onClick={() => void runBulk("move")}>Move</button>
+                      <button className="button button--secondary" type="button" disabled={bulkBusy} onClick={() => void runBulk("trash")}>Move to trash</button>
+                    </>}
+                    <button type="button" disabled={bulkBusy} onClick={() => setSelectedIds(new Set())}>Clear</button>
+                  </>}
+                </div>
+              )}
               {loading ? <LoadingMark label="Loading files…" /> : listError ? (
                 <div className="inline-notice inline-notice--error" role="alert">{listError}<button type="button" onClick={() => void refreshFiles()}>Retry</button></div>
               ) : (
                 <FileTable
                   files={sortedFiles}
                   {...fileActions}
+                  selectedIds={selectedIds}
+                  onSelect={(id) => setSelectedIds((current) => {
+                    const next = new Set(current);
+                    if (next.has(id)) next.delete(id); else next.add(id);
+                    return next;
+                  })}
                   viewMode={viewMode}
-                  emptyTitle={page === "trash" ? "Trash is empty" : page === "recent" ? "No recent files" : "No files yet"}
-                  emptyMessage={page === "trash" ? "Files you move to trash will be available to restore here." : "Upload a file to see it in this view."}
-                  onUpload={page === "trash" ? undefined : () => uploadInput.current?.click()}
+                  emptyTitle={page === "trash" ? "Trash is empty" : page === "favorites" ? "No favorites yet" : page === "recent" ? "No recent files" : "No files yet"}
+                  emptyMessage={page === "trash" ? "Files you move to trash will be available to restore here." : page === "favorites" ? "Add files to favorites from their actions menu." : "Upload a file to see it in this view."}
+                  onUpload={page === "trash" || page === "favorites" ? undefined : () => uploadInput.current?.click()}
                   onCreateFolder={page === "files" ? () => openDialog("folder") : undefined}
                 />
               )}
@@ -1929,9 +2143,10 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             </section>
           )}
 
+          {page === "activity" && <Suspense fallback={<LoadingMark label="Loading activity…" />}><ActivityHistory userId={session.user.id} /></Suspense>}
           {(page === "search" || page === "chat") && (
             <Suspense fallback={<LoadingMark label="Loading AI workspace…" />}>
-              <AIWorkspace token={token} mode={page} initialQuery={page === "search" ? query : ""} />
+              <AIWorkspace token={token} mode={page} initialQuery={page === "search" ? query : ""} onOpenSource={(id, pageNumber) => void openSource(id, pageNumber)} />
             </Suspense>
           )}
 
@@ -2079,6 +2294,22 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         </DialogFrame>
       )}
 
+      {editingFolder && (
+        <DialogFrame title="Manage folder" onClose={() => setEditingFolder(null)}>
+          <form className="dialog-form" onSubmit={(event) => { event.preventDefault(); void saveFolder(); }}>
+            <label className="form-field"><span>Folder name</span><input required maxLength={80} value={folderName} onChange={(event) => setFolderName(event.target.value)} /></label>
+            <label className="form-field"><span>Parent folder</span><select value={folderParent} onChange={(event) => setFolderParent(event.target.value)}>
+              <option value="">Root</option>
+              {folders.filter((folder) => !folderIsInside(folder.id, editingFolder.id, folders))
+                .map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+            </select></label>
+            <div className="dialog-actions">
+              <button className="button button--secondary" type="button" disabled={folderBusy} onClick={() => void saveFolder(true)}>Delete empty folder</button>
+              <button className="button button--primary" type="submit" disabled={folderBusy || !folderName.trim()}>Save folder</button>
+            </div>
+          </form>
+        </DialogFrame>
+      )}
       {storageOverviewOpen && usage && (
         <DialogFrame title="Storage overview" className="storage-overview-dialog" onClose={() => setStorageOverviewOpen(false)}>
           <div className="dialog-content storage-overview">
@@ -2118,7 +2349,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       {previewFile && (
         <DialogFrame title={`Preview ${previewFile.name}`} onClose={() => setPreviewFile(null)} className="dialog-panel--preview">
           <Suspense fallback={<LoadingMark label="Loading preview…" />}>
-            <FilePreview file={previewFile} onClose={() => setPreviewFile(null)} />
+            <FilePreview file={previewFile} initialPage={previewPage} onClose={() => setPreviewFile(null)} />
           </Suspense>
         </DialogFrame>
       )}
@@ -2134,7 +2365,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             <div className="detail-facts">
               <div><span>CREATED</span><strong>{displayDate(inspectedFile.created_at)}</strong></div>
               <div><span>UPDATED</span><strong>{displayDate(inspectedFile.updated_at)}</strong></div>
-              <div><span>AI INDEX</span><strong>{inspectedFile.indexed_at ? "Ready" : "Not indexed"}</strong></div>
+              <div><span>AI INDEX</span><strong>{inspectedFile.indexing_status === "queued" ? "Queued" : inspectedFile.indexing_status === "processing" ? "Processing" : inspectedFile.indexing_status === "failed" ? "Failed" : inspectedFile.indexed_at ? "Ready" : "Not indexed"}</strong></div>
               <div><span>CATEGORY</span><strong>{inspectedFile.category || "Uncategorized"}</strong></div>
             </div>
             <div className="detail-actions">
@@ -2147,6 +2378,10 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
                 </button>
               )}
             </div>
+            <form className="dialog-form" onSubmit={(event) => { event.preventDefault(); void saveTags(); }}>
+              <label className="form-field"><span>Tags, separated by commas</span><input value={fileTags} maxLength={409} onChange={(event) => setFileTagsInput(event.target.value)} /></label>
+              <button className="button button--secondary" type="submit" disabled={tagsBusy}>Save tags</button>
+            </form>
             {categorySuggestion && (
               <div className="suggestion-row">
                 <span>Suggested: <strong>{categorySuggestion.category}</strong>{categorySuggestion.folder && <> · folder <strong>{categorySuggestion.folder}</strong></>}</span>
@@ -2171,6 +2406,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       )}
       <AssistantDock
         token={token}
+        onOpenSource={(id, pageNumber) => void openSource(id, pageNumber)}
         initiallyOpen={initialAssistantOpen}
         active={activeAssistant}
         onActiveChange={setActiveAssistant}

@@ -7,6 +7,7 @@ type Props = {
   url: string;
   mimeType: string;
   name: string;
+  initialPage?: number | null;
 };
 
 function safeSlide(markup: string): DocumentFragment {
@@ -31,7 +32,7 @@ function safeSlide(markup: string): DocumentFragment {
   return fragment;
 }
 
-export default function OfficeLayoutPreview({ url, mimeType, name }: Props) {
+export default function OfficeLayoutPreview({ url, mimeType, name, initialPage }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -74,6 +75,7 @@ export default function OfficeLayoutPreview({ url, mimeType, name }: Props) {
             return wrapper;
           });
           target.replaceChildren(...slideNodes);
+          if (initialPage && initialPage > 0) slideNodes[initialPage - 1]?.scrollIntoView({ block: "nearest" });
         }
         if (active) setLoading(false);
       } catch (reason) {
@@ -88,7 +90,7 @@ export default function OfficeLayoutPreview({ url, mimeType, name }: Props) {
       active = false;
       target.replaceChildren();
     };
-  }, [mimeType, name, url]);
+  }, [mimeType, name, url, initialPage]);
 
   return (
     <div className="office-layout-preview">
