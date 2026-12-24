@@ -1,0 +1,10 @@
+.workspace-insights { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 20px; align-items: start; }
+.workspace-insights section { display: grid; gap: 10px; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
+.workspace-insights h2,.workspace-insights h3,.workspace-insights p { margin: 0; overflow-wrap: anywhere; }
+.workspace-insights h3 { font-size: 14px; margin-top: 8px; }
+.workspace-insights p,.workspace-insights small { color: var(--muted-strong); }
+.workspace-insights label,.workspace-insights form { display: grid; gap: 7px; }
+.workspace-insights button,.workspace-insights input,.workspace-insights select { font: inherit; color: var(--text); background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 8px; min-width: 0; }
+.workspace-insights button { cursor: pointer; }
+.workspace-insights button:disabled { opacity: .5; cursor: default; }
+.workspace-insights .insight-file { display: flex; justify-content: space-between; gap: 8px; text-align: left; overflow-wrap: anywhere; }

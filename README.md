@@ -94,7 +94,13 @@ Nimbryxa Support uses the same chat model through a separate `/api/support` endp
 
 ### Document search
 
-Uploads with selectable PDF, TXT, or DOCX text are indexed automatically. Existing files are prepared in the background while the signed-in workspace is open. If Workers AI embeddings are unavailable, the Worker stores a separately labelled local lexical index for keyword search. If chat generation is unavailable, Ask My Files can show matching excerpts with sources. Scanned PDFs and images require OCR, which is not included.
+Uploads with selectable PDF, TXT, or DOCX text are indexed automatically. Existing files are prepared in the background while the signed-in workspace is open. If Workers AI embeddings are unavailable, the Worker stores a separately labelled local lexical index for keyword search. If chat generation is unavailable, Ask My Files can show matching excerpts with sources.
+
+The private file viewer includes **Document Studio**, **Ask this file**, and **Study**. Document Studio can summarize, explain, translate, or extract key points in English or Tamil. Ask this file reuses the authenticated file-scoped retrieval path, so it searches only the open file and returns available page references. Study can generate flashcards, quizzes, revision notes, or practice questions from indexed excerpts; **Save** downloads the generated set as a Markdown file on the user's device and does not add it to cloud storage. Model output is schema-validated where a structured study set is expected. These actions require indexed text and submit only the retrieved excerpts to the configured Cloudflare Workers AI binding; no additional AI provider is used. Current limits are 80 chunks for summaries and 60 for Studio/Study; long files may need page-batched processing for complete coverage.
+
+Scanned PDF pages (up to 20 per file) and images can use the bundled Tesseract English/Tamil OCR in the browser. OCR is local to the user's browser; images may additionally be sent to the configured Workers AI vision binding for captions. Video indexing samples up to four frames from videos no longer than 20 minutes and stores timestamped captions. Audio transcription is not implemented, so video audio is not searched or summarized.
+
+Duplicate detection checks the authenticated user's active file hashes before upload and leaves the decision to the user. The Activity view shows recorded workspace events. File version history, saved cloud study sets, password-protected sharing, annotations/highlights, resumable uploads, AI-generated document outlines, and audio transcription are not implemented yet. Folders and tags can be used to organize files; no automatic collection suggestions or cleanup/deletion are performed.
 
 Trash offers restoration and permanent deletion with confirmation. Permanent deletion removes the storage object and its database record, including related chunks and share links.
 
@@ -207,3 +213,14 @@ The tests cover Worker health/configuration handling, speech controls, and the o
 - **Search is keyword-only:** check the AI binding and re-index files after applying the embedding-version migration.
 - **Dimension error:** the configured embedding model must return 1024 values per text. Do not use a model with a different output dimension with this schema.
 - **Tamil quality:** BGE-M3 supports multilingual embeddings, but answer quality depends on the chat model. Validate representative Tamil queries in your Cloudflare account before production use.
+
+
+## Viewer and workspace tools
+
+- Open a private file preview and select the notebook button for notes, suggested highlights, extracted-page navigation, text comparison, and version snapshots.
+- Notes and highlights are stored in the current browser. They do not sync across devices. Text extraction uses the same supported formats and limits as indexing.
+- Version history stores separate cloud files linked by a reserved version tag. Restoring creates a new version file and leaves existing links unchanged. Versions consume storage and appear in My files.
+- Document Studio study sets can be downloaded as Markdown or added to the workspace.
+- **Workspace tools** provides collections based on file tags, related-file search, an AI digest, duplicate and size review, and suggested renames from existing summaries. Collection changes update tags on the associated files.
+- Uploads larger than 6 MB use Supabase resumable uploads. After an interruption, select the same file again in the same browser to resume while the upload URL is still valid. Cancel pauses the transfer. Small uploads use the existing standard upload flow.
+- Video preview and sampled-frame indexing remain available. Audio transcription requires a separate transcription integration.

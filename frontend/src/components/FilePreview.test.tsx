@@ -25,6 +25,23 @@ describe("FilePreview", () => {
     expect(signedFileUrl).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a collapsible Document Studio only for an authenticated private preview", async () => {
+    vi.mocked(signedFileUrl)
+      .mockResolvedValueOnce("https://storage.example/preview")
+      .mockResolvedValueOnce("https://storage.example/download");
+    render(<FilePreview
+      file={{ id: "file-1", name: "report.pdf", mime_type: "application/pdf", storage_path: "user/report.pdf" }}
+      token="private-session"
+      onClose={vi.fn()}
+    />);
+
+    expect(await screen.findByText("Document Studio")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close Document Studio" }));
+    expect(screen.queryByText("Document Studio")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Document Studio" }));
+    expect(await screen.findByText("Document Studio")).toBeInTheDocument();
+  });
+
   it("shows an image with zoom controls for a public share URL", async () => {
     render(<FilePreview
       file={{ name: "photo.png", mime_type: "image/png" }}
@@ -34,6 +51,7 @@ describe("FilePreview", () => {
     />);
 
     const image = await screen.findByRole("img", { name: "Preview of photo.png" });
+    expect(screen.queryByText("Document Studio")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(image).toHaveStyle({ transform: "scale(1.25)" });
     expect(signedFileUrl).not.toHaveBeenCalled();

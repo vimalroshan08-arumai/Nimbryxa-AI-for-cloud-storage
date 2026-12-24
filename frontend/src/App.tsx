@@ -78,10 +78,10 @@ import {
   setFileTags,
   signedFileUrl,
   suggestCategory,
-  summarizeFile,
   supabase,
   trashFile,
   uploadStorageObject,
+  uploadResumableObject,
   writeActivity,
   getPublicShare,
   downloadPublicShare,
@@ -93,11 +93,11 @@ import {
 } from "./lib/api";
 
 const AIWorkspace = lazy(() => import("./components/AIWorkspace"));
+const WorkspaceInsights = lazy(() => import("./components/WorkspaceInsights"));
 const ActivityHistory = lazy(() => import("./components/ActivityHistory"));
 const FilePreview = lazy(() => import("./components/FilePreview"));
-const SpeechControls = lazy(() => import("./components/SpeechControls"));
 
-type PageId = "dashboard" | "files" | "favorites" | "recent" | "shared" | "search" | "chat" | "trash" | "activity" | "settings" | "admin";
+type PageId = "dashboard" | "files" | "favorites" | "recent" | "shared" | "search" | "chat" | "trash" | "activity" | "settings" | "admin" | "insights";
 type DialogMode = "rename" | "move" | "share" | "folder" | null;
 type Toast = { id: number; tone: "success" | "error" | "info"; message: string };
 type UploadItem = { id: string; name: string; progress: number; status: "uploading" | "done" | "error"; message?: string };
@@ -111,6 +111,7 @@ const navigation: Array<{ label: string; items: Array<{ id: PageId; label: strin
       { id: "favorites", label: "Favorites", icon: Star },
       { id: "recent", label: "Recent", icon: Clock3 },
       { id: "activity", label: "Activity", icon: Activity },
+      { id: "insights", label: "Workspace tools", icon: Sparkles },
       { id: "shared", label: "Shared links", icon: Share2 },
     ],
   },
@@ -128,6 +129,7 @@ const navigation: Array<{ label: string; items: Array<{ id: PageId; label: strin
 ];
 
 const pageCopy: Record<PageId, { title: string; description: string }> = {
+  insights: { title: "Workspace tools", description: "Organize collections, review duplicates, and explore recent changes." },
   dashboard: { title: "Your files", description: "Folders and recent files, all in one place." },
   files: { title: "My files", description: "Browse and organize your private files." },
   favorites: { title: "Favorites", description: "Your starred files, ready to open." },
@@ -946,7 +948,7 @@ function folderIsInside(id: string, ancestor: string, folders: FolderRecord[]): 
   return false;
 }
 
-function UploadQueue({ uploads }: { uploads: UploadItem[] }) {
+function UploadQueue({ uploads, onCancel }: { uploads: UploadItem[]; onCancel: (id: string) => void }) {
   if (!uploads.length) return null;
   return (
     <div className="upload-queue" aria-live="polite">
@@ -954,7 +956,7 @@ function UploadQueue({ uploads }: { uploads: UploadItem[] }) {
         <div className="upload-queue__item" key={item.id}>
           <div className="upload-queue__line">
             <span>{item.name}</span>
-            {item.status === "uploading" ? <span>{item.progress}%</span> : item.status === "done" ? <Check size={14} /> : <AlertCircle size={14} />}
+            {item.status === "uploading" ? <><span>{item.progress}%</span><button type="button" onClick={() => onCancel(item.id)} aria-label={`Cancel upload of ${item.name}`}>Cancel</button></> : item.status === "done" ? <Check size={14} /> : <AlertCircle size={14} />}
           </div>
           {item.status === "uploading" && <div className="upload-progress"><span style={{ width: `${item.progress}%` }} /></div>}
           {item.message && <small>{item.message}</small>}
@@ -1031,11 +1033,6 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [folderParent, setFolderParent] = useState("");
   const [folderBusy, setFolderBusy] = useState(false);
   const [inspectedFile, setInspectedFile] = useState<FileRecord | null>(null);
-  const [summary, setSummary] = useState("");
-  const [summaryMode, setSummaryMode] = useState<"short" | "detailed">("short");
-  const [summaryLanguage, setSummaryLanguage] = useState<"en" | "ta">("en");
-  const [summaryBusy, setSummaryBusy] = useState(false);
-  const [summaryError, setSummaryError] = useState("");
   const [categorySuggestion, setCategorySuggestion] = useState<{ category: string; folder: string | null } | null>(null);
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [indexBusy, setIndexBusy] = useState(false);
@@ -1044,6 +1041,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [downloadPlatform, setDownloadPlatform] = useState<DownloadPlatform>(detectDownloadPlatform);
   const uploadInput = useRef<HTMLInputElement>(null);
+  const uploadControllers = useRef(new Map<string, AbortController>());
   const searchInput = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -1159,6 +1157,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     const timer = window.setInterval(() => {
       void refreshFiles().then((result) => {
         setInspectedFile((current) => current ? result.items.find((file) => file.id === current.id) ?? current : null);
+        setPreviewFile((current) => current ? result.items.find((file) => file.id === current.id) ?? current : null);
       }).catch(() => undefined);
     }, 15000);
     return () => window.clearInterval(timer);
@@ -1533,9 +1532,6 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     if (action === "inspect") {
       setInspectedFile(file);
       setFileTagsInput((file.tags ?? []).join(", "));
-      setSummary(file.summary_short ?? "");
-      setSummaryMode("short");
-      setSummaryError("");
       setCategorySuggestion(null);
       return;
     }
@@ -1616,25 +1612,6 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     }
   }
 
-  async function generateSummary(mode: "short" | "detailed") {
-    if (!inspectedFile) return;
-    setSummaryBusy(true);
-    setSummaryError("");
-    setSummaryMode(mode);
-    try {
-      const result = await summarizeFile(token, inspectedFile.id, mode, summaryLanguage);
-      setSummary(result.summary);
-      setInspectedFile((current) => current ? {
-        ...current,
-        ...(mode === "short" ? { summary_short: result.summary } : { summary_detailed: result.summary }),
-      } : current);
-    } catch (error) {
-      setSummaryError(messageOf(error, "Summary generation is unavailable."));
-    } finally {
-      setSummaryBusy(false);
-    }
-  }
-
   async function generateCategory() {
     if (!inspectedFile) return;
     setCategoryBusy(true);
@@ -1687,7 +1664,10 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       notify("success", result.queued ? "Indexing queued." : result.cached ? "This file is already indexed for this version." : result.mode === "keyword" ? "File content indexed for keyword search." : "File content indexed for AI search.");
       const refreshed = await refreshFiles();
       const updatedFile = refreshed.items.find((item) => item.id === file.id);
-      if (updatedFile) setInspectedFile(updatedFile);
+      if (updatedFile) {
+        setInspectedFile(updatedFile);
+        setPreviewFile((current) => current?.id === updatedFile.id ? updatedFile : current);
+      }
     } catch (error) {
       notify("error", messageOf(error, "Document indexing failed."));
     } finally {
@@ -1695,8 +1675,9 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     }
   }
 
-  async function handleUploads(fileList: FileList | null) {
-    if (!fileList?.length) return;
+  async function handleUploads(fileList: FileList | File[] | null, allowDuplicate = false, destination?: string | null): Promise<FileRecord[]> {
+    const createdFiles: FileRecord[] = [];
+    if (!fileList?.length) return createdFiles;
     const candidates = Array.from(fileList);
     let storageBytes = usage?.storage_bytes;
     for (const file of candidates) {
@@ -1725,20 +1706,27 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
         continue;
       }
       const uploadFile = file.type === mimeType ? file : new File([file], file.name, { type: mimeType });
+      const controller = new AbortController();
+      uploadControllers.current.set(id, controller);
       try {
         updateUpload({ status: "uploading" });
         const sha256 = makeHash(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
         const duplicate = await checkDuplicate(token, sha256);
-        if (duplicate.duplicate && !window.confirm(
+        if (duplicate.duplicate && !allowDuplicate && !window.confirm(
           `“${file.name}” matches the existing file “${duplicate.duplicate.name}”. Store another copy anyway?`,
         )) {
           updateUpload({ status: "error", message: "Skipped: duplicate file." });
           continue;
         }
-        const storagePath = `${session.user.id}/${crypto.randomUUID()}/${safeFileName(file.name)}`;
+        let storagePath = `${session.user.id}/${crypto.randomUUID()}/${safeFileName(file.name)}`;
         let objectStored = false;
         try {
-          await uploadStorageObject(session, uploadFile, storagePath, (progress) => updateUpload({ progress, status: "uploading" }));
+          const progress = (value: number) => updateUpload({ progress: value, status: "uploading" });
+          if (uploadFile.size > 6 * 1024 * 1024) {
+            storagePath = await uploadResumableObject(session, uploadFile, storagePath, sha256, progress, controller.signal);
+          } else {
+            await uploadStorageObject(session, uploadFile, storagePath, progress, controller.signal);
+          }
           objectStored = true;
           const created = await createFileRecord(token, {
             name: file.name,
@@ -1746,8 +1734,10 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             mime_type: mimeType,
             size_bytes: file.size,
             sha256,
-            folder_id: folderFilter || null,
+            folder_id: destination !== undefined ? destination : folderFilter || null,
           });
+          objectStored = false;
+          createdFiles.push(created.file);
           updateUpload({ progress: 100, status: "done", message: "Stored securely." });
           await writeLog("upload", created.file.id, { name: file.name, size_bytes: file.size });
           if (storageBytes !== undefined) {
@@ -1784,7 +1774,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       } catch (error) {
         updateUpload({ status: "error", message: messageOf(error, "Upload failed.") });
         notify("error", `${file.name}: ${messageOf(error, "upload failed")}`);
-      }
+      } finally { uploadControllers.current.delete(id); }
     }
     try {
       await refreshFiles();
@@ -1792,6 +1782,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     } catch (error) {
       notify("error", `Upload finished, but the file list could not refresh: ${messageOf(error, "request failed")}`);
     }
+    return createdFiles;
   }
 
   async function revokeLink(share: ShareRecord) {
@@ -1973,7 +1964,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             </div>
           </div>
 
-          <UploadQueue uploads={uploads.filter((item) => item.status === "uploading" || item.status === "error")} />
+          <UploadQueue uploads={uploads.filter((item) => item.status === "uploading" || item.status === "error")} onCancel={(id) => uploadControllers.current.get(id)?.abort()} />
 
           {page === "dashboard" && folders.length > 0 && (
             <section className="folder-section">
@@ -2155,6 +2146,7 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
             </section>
           )}
 
+          {page === "insights" && <Suspense fallback={<LoadingMark label="Loading workspace tools…" />}><WorkspaceInsights token={token} onOpen={(file) => { setPreviewPage(null); setPreviewFile(file); }} /></Suspense>}
           {page === "activity" && <Suspense fallback={<LoadingMark label="Loading activity…" />}><ActivityHistory userId={session.user.id} /></Suspense>}
           {(page === "search" || page === "chat") && (
             <Suspense fallback={<LoadingMark label="Loading AI workspace…" />}>
@@ -2366,7 +2358,17 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
       {previewFile && (
         <DialogFrame title={`Preview ${previewFile.name}`} onClose={() => setPreviewFile(null)} className="dialog-panel--preview">
           <Suspense fallback={<LoadingMark label="Loading preview…" />}>
-            <FilePreview file={previewFile} initialPage={previewPage} onClose={() => setPreviewFile(null)} />
+            <FilePreview
+              file={previewFile}
+              workspaceFiles={files}
+              onSaveFile={(file) => void handleUploads([file], false, previewFile.folder_id)}
+              onUploadVersion={async (file) => (await handleUploads([file], true, previewFile.folder_id))[0] ?? null}
+              initialPage={previewPage}
+              token={token}
+              onIndex={() => void indexDocument(previewFile)}
+              indexingBusy={indexBusy}
+              onClose={() => setPreviewFile(null)}
+            />
           </Suspense>
         </DialogFrame>
       )}
@@ -2405,19 +2407,6 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
                 <button className="button button--secondary" type="button" onClick={() => void acceptCategory()}><Check size={14} /> Apply category</button>
               </div>
             )}
-            <section className="summary-section">
-              <div className="summary-section__heading"><h3>AI summary</h3><label className="language-select"><span className="sr-only">Summary language</span><select value={summaryLanguage} onChange={(event) => setSummaryLanguage(event.target.value as "en" | "ta")}><option value="en">English</option><option value="ta">தமிழ்</option></select></label></div>
-              <div className="summary-actions">
-                <button className={`text-button ${summaryMode === "short" ? "is-active" : ""}`} type="button" onClick={() => void generateSummary("short")} disabled={summaryBusy}>Short</button>
-                <button className={`text-button ${summaryMode === "detailed" ? "is-active" : ""}`} type="button" onClick={() => void generateSummary("detailed")} disabled={summaryBusy}>Detailed</button>
-                {summaryBusy && <LoaderCircle className="spin" size={15} />}
-              </div>
-              {summaryError && <p className="inline-notice inline-notice--error" role="alert">{summaryError}</p>}
-              {summary ? <p className="summary-copy">{summary}</p> : !summaryBusy && <p className="muted-copy">Generate a summary from indexed file content, including image descriptions and sampled video frames.</p>}
-              {summary && (
-                <Suspense fallback={null}><SpeechControls text={summary} language={summaryLanguage} /></Suspense>
-              )}
-            </section>
           </div>
         </DialogFrame>
       )}

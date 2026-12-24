@@ -393,10 +393,47 @@ export function summarizeFile(
   fileId: string,
   mode: "short" | "detailed",
   language: "en" | "ta",
-): Promise<{ summary: string; cached: boolean }> {
+): Promise<{ summary: string; cached: boolean; sources: Array<{ page_number: number | null }> }> {
   return requestJson("/api/summaries", token, {
     method: "POST",
     body: JSON.stringify({ file_id: fileId, mode, language }),
+  });
+}
+
+export type FileStudioAction = "explain" | "translate" | "key-points";
+export type StudyKind = "flashcards" | "quiz" | "revision-notes" | "practice-questions";
+export type StudyMaterial = {
+  title: string;
+  items: Array<{
+    prompt: string;
+    answer: string;
+    explanation: string;
+    page_number: number | null;
+  }>;
+  sources: Array<{ page_number: number | null }>;
+};
+
+export function generateFileStudio(
+  token: string,
+  fileId: string,
+  action: FileStudioAction,
+  language: "en" | "ta",
+): Promise<{ result: string; sources: Array<{ page_number: number | null }> }> {
+  return requestJson(`/api/files/${encodeURIComponent(fileId)}/studio`, token, {
+    method: "POST",
+    body: JSON.stringify({ action, language }),
+  });
+}
+
+export function createStudyMaterial(
+  token: string,
+  fileId: string,
+  kind: StudyKind,
+  language: "en" | "ta",
+): Promise<StudyMaterial> {
+  return requestJson(`/api/files/${encodeURIComponent(fileId)}/study`, token, {
+    method: "POST",
+    body: JSON.stringify({ kind, language }),
   });
 }
 
@@ -476,11 +513,66 @@ export function safeFileName(name: string): string {
   return cleaned || "file";
 }
 
+export async function uploadResumableObject(
+  session: Session, file: File, storagePath: string, hash: string,
+  onProgress: (progress: number) => void, signal?: AbortSignal,
+): Promise<string> {
+  if (!supabaseUrl || !supabaseKey) throw new Error("Supabase Storage is not configured.");
+  const { Upload } = await import("tus-js-client");
+  const endpoint = new URL(supabaseUrl);
+  if (/^[a-z0-9-]+\.supabase\.co$/i.test(endpoint.hostname)) {
+    endpoint.hostname = endpoint.hostname.replace(".supabase.co", ".storage.supabase.co");
+  }
+  endpoint.pathname = "/storage/v1/upload/resumable";
+  let actualPath = storagePath;
+  let upload: InstanceType<typeof Upload>;
+  const done = new Promise<void>((resolve, reject) => {
+    upload = new Upload(file, {
+      endpoint: endpoint.toString(),
+      chunkSize: 6 * 1024 * 1024,
+      retryDelays: [0, 3000, 5000, 10000, 20000],
+      uploadDataDuringCreation: true,
+      removeFingerprintOnSuccess: true,
+      fingerprint: async () => JSON.stringify(["nimbryxa", supabaseUrl, bucket, session.user.id, hash]),
+      headers: { apikey: supabaseKey, "x-upsert": "false" },
+      metadata: { bucketName: bucket, objectName: storagePath, contentType: file.type || "application/octet-stream", cacheControl: "3600" },
+      onBeforeRequest: async request => {
+        const current = await supabase?.auth.getSession();
+        const accessToken = current?.data.session?.access_token ?? session.access_token;
+        request.setHeader("Authorization", `Bearer ${accessToken}`);
+      },
+      onProgress: (sent, total) => onProgress(total ? Math.round(sent / total * 100) : 0),
+      onSuccess: () => { onProgress(100); resolve(); },
+      onError: reject,
+    });
+  });
+  const previous = await upload!.findPreviousUploads();
+  const resumable = previous.find(item => item.metadata.bucketName === bucket &&
+    item.metadata.objectName?.startsWith(`${session.user.id}/`));
+  if (resumable) {
+    actualPath = resumable.metadata.objectName;
+    upload!.resumeFromPreviousUpload(resumable);
+  }
+  if (signal?.aborted) throw new Error("Upload cancelled.");
+  let rejectCancelled: (error: Error) => void = () => {};
+  const cancelled = new Promise<never>((_, reject) => { rejectCancelled = reject; });
+  const cancel = () => {
+    void upload!.abort(false);
+    rejectCancelled(new Error("Upload cancelled. Select the same file to resume."));
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  upload!.start();
+  try {
+    await Promise.race([done, cancelled]);
+    return actualPath;
+  } finally { signal?.removeEventListener("abort", cancel); }
+}
+
 export async function uploadStorageObject(
   session: Session,
   file: File,
   storagePath: string,
-  onProgress: (progress: number) => void,
+  onProgress: (progress: number) => void, signal?: AbortSignal,
 ): Promise<void> {
   if (!supabaseUrl || !supabaseKey) throw new Error("Supabase Storage is not configured.");
   const encodedPath = storagePath.split("/").map(encodeURIComponent).join("/");
@@ -488,6 +580,10 @@ export async function uploadStorageObject(
 
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const cancel = () => xhr.abort();
+    if (signal?.aborted) { reject(new Error("Upload cancelled.")); return; }
+    signal?.addEventListener("abort", cancel, { once: true });
+    xhr.addEventListener("loadend", () => signal?.removeEventListener("abort", cancel), { once: true });
     xhr.open("POST", url);
     xhr.setRequestHeader("apikey", supabaseKey);
     xhr.setRequestHeader("Authorization", `Bearer ${session.access_token}`);

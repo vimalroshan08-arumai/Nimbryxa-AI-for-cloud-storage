@@ -1,0 +1,16 @@
+.viewer-notes { display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: auto; min-height: 0; color: var(--text); font-size: 13px; }
+.viewer-notes nav { display: flex; gap: 5px; flex-wrap: wrap; }
+.viewer-notes button, .viewer-notes input, .viewer-notes textarea, .viewer-notes select { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--input); border-radius: 6px; padding: 7px 9px; }
+.viewer-notes button { cursor: pointer; }
+.viewer-notes button[aria-pressed="true"] { color: var(--amber-highlight); border-color: currentColor; }
+.viewer-notes button:disabled { opacity: .5; cursor: default; }
+.viewer-notes label { display: grid; gap: 5px; }
+.viewer-notes p, .viewer-notes h4 { margin: 0; overflow-wrap: anywhere; }
+.viewer-notes article { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.viewer-notes mark { background: #e4b451; color: #17120a; }
+.viewer-notes__passage { text-align: left; }
+
+.viewer-tools-panel { display: flex; flex-direction: column; flex: 0 0 min(36%, 390px); min-width: 290px; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--surface); }
+@media (max-width: 800px) {
+  .viewer-tools-panel { min-width: 0; flex: 0 0 auto; max-height: min(45vh, 380px); border-left: 0; border-top: 1px solid var(--line); }
+}
