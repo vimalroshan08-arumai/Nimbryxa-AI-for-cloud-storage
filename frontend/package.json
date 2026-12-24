@@ -33,6 +33,7 @@
     "pdfjs-dist": "5.4.624",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "read-excel-file": "^9.3.32",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {

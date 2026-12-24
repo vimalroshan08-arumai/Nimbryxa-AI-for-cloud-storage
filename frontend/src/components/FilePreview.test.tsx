@@ -41,9 +41,9 @@ describe("FilePreview", () => {
 
   it("provides a clear download-only fallback for spreadsheet formats", async () => {
     render(<FilePreview
-      file={{ name: "budget.xlsx", mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }}
-      sourceUrl="https://storage.example/budget.xlsx?token=read"
-      downloadUrl="https://storage.example/budget.xlsx?token=download&download=budget.xlsx"
+      file={{ name: "budget.xls", mime_type: "application/vnd.ms-excel" }}
+      sourceUrl="https://storage.example/budget.xls?token=read"
+      downloadUrl="https://storage.example/budget.xls?token=download&download=budget.xls"
       onClose={vi.fn()}
     />);
 

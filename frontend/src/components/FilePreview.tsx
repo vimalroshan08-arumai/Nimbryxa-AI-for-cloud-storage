@@ -12,6 +12,7 @@ type Props = {
 };
 
 const OfficeLayoutPreview = lazy(() => import("./OfficeLayoutPreview"));
+const ExcelPreview = lazy(() => import("./ExcelPreview"));
 
 export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, initialPage }: Props) {
   const [url, setUrl] = useState("");
@@ -67,6 +68,7 @@ export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, ini
   const isVideo = file.mime_type.startsWith("video/");
   const isPdf = file.mime_type === "application/pdf";
   const isText = isTextFormat(file.mime_type);
+  const isExcel = file.mime_type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const isOfficePreview = [
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -102,8 +104,9 @@ export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, ini
         {!loading && !error && isVideo && <video className="preview-video" src={url} controls preload="metadata" onError={() => setError("The video is missing or its secure link has expired.")}>Your browser cannot play this video format.</video>}
         {!loading && !error && isPdf && <iframe className="preview-pdf" title={`PDF preview of ${file.name}`} src={initialPage && initialPage > 0 ? `${url}#page=${initialPage}` : url} onError={() => setError("The PDF could not be opened. Its secure link may have expired.")} />}
         {!loading && !error && isText && <pre className="preview-text">{text}</pre>}
+        {!loading && !error && isExcel && <Suspense fallback={<p className="empty-state">Loading Excel preview…</p>}><ExcelPreview url={url} name={file.name} /></Suspense>}
         {!loading && !error && isOfficePreview && <Suspense fallback={<p className="empty-state"><LoaderCircle className="spin" size={20} aria-hidden="true" /> Loading Office layout renderer…</p>}><OfficeLayoutPreview url={url} mimeType={file.mime_type} name={file.name} initialPage={initialPage} /></Suspense>}
-        {!loading && !error && !isImage && !isVideo && !isPdf && !isText && !isOfficePreview && (
+        {!loading && !error && !isImage && !isVideo && !isPdf && !isText && !isOfficePreview && !isExcel && (
           <div className="empty-state">
             <p>This file type cannot be previewed in the browser. Download it to open in a compatible app.</p>
             {download && <a className="button button--primary" href={download} download={file.name}><Download size={16} /> Download file</a>}
