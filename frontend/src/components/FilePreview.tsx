@@ -9,12 +9,15 @@ type Props = {
   sourceUrl?: string;
   downloadUrl?: string;
   initialPage?: number | null;
+  onDownload?: () => void;
+  downloadDisabled?: boolean;
+  downloadInfo?: string;
 };
 
 const OfficeLayoutPreview = lazy(() => import("./OfficeLayoutPreview"));
 const ExcelPreview = lazy(() => import("./ExcelPreview"));
 
-export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, initialPage }: Props) {
+export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, initialPage, onDownload, downloadDisabled, downloadInfo }: Props) {
   const [url, setUrl] = useState("");
   const [download, setDownload] = useState("");
   const [text, setText] = useState("");
@@ -79,9 +82,11 @@ export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, ini
       <header className="preview-shell__header">
         <div>
           <h2>{file.name}</h2>
+          {downloadInfo && <p className="muted-copy">{downloadInfo}</p>}
         </div>
         <div className="preview-shell__actions">
-          {url && (
+          {url && onDownload && <button className="button button--secondary" type="button" onClick={onDownload} disabled={downloadDisabled}><Download size={16} aria-hidden="true" /> Download</button>}
+          {url && !onDownload && (
             <a className="button button--secondary" href={download} download={file.name}>
               <Download size={16} aria-hidden="true" />
               Download
@@ -109,7 +114,8 @@ export default function FilePreview({ file, onClose, sourceUrl, downloadUrl, ini
         {!loading && !error && !isImage && !isVideo && !isPdf && !isText && !isOfficePreview && !isExcel && (
           <div className="empty-state">
             <p>This file type cannot be previewed in the browser. Download it to open in a compatible app.</p>
-            {download && <a className="button button--primary" href={download} download={file.name}><Download size={16} /> Download file</a>}
+            {onDownload && <button className="button button--primary" type="button" onClick={onDownload} disabled={downloadDisabled}><Download size={16} /> Download file</button>}
+            {download && !onDownload && <a className="button button--primary" href={download} download={file.name}><Download size={16} /> Download file</a>}
           </div>
         )}
       </div>

@@ -73,6 +73,8 @@ export interface ShareRecord {
   revoked_at: string | null;
   created_at: string;
   files: { name: string } | null;
+  max_downloads: number | null;
+  download_count: number;
 }
 
 export interface ActivityRecord {
@@ -429,10 +431,11 @@ export function createShare(
   token: string,
   fileId: string,
   expiresInDays = 7,
+  maxDownloads: number | null = null,
 ): Promise<{ id: string; token: string; expires_at: string }> {
   return requestJson("/api/share", token, {
     method: "POST",
-    body: JSON.stringify({ file_id: fileId, expires_in: expiresInDays * 24 * 60 * 60 }),
+    body: JSON.stringify({ file_id: fileId, expires_in: expiresInDays * 24 * 60 * 60, max_downloads: maxDownloads }),
   });
 }
 
@@ -445,9 +448,23 @@ export function getPublicShare(token: string): Promise<{
   mime_type: string;
   expires_at: string;
   preview_url: string;
-  download_url: string;
+  max_downloads: number | null;
+  download_count: number;
 }> {
   return requestJson(`/api/share/${encodeURIComponent(token)}`);
+}
+
+export async function downloadPublicShare(token: string): Promise<Blob> {
+  const response = await fetch(`${apiBase}/api/share/${encodeURIComponent(token)}/download`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ request_id: crypto.randomUUID() }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null) as { error?: string } | null;
+    throw new RequestError(data?.error ?? "The download could not be started.", response.status);
+  }
+  return response.blob();
 }
 
 export function safeFileName(name: string): string {

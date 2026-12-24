@@ -6,6 +6,7 @@ const fileId = "00000000-0000-4000-8000-000000000002";
 const authEnv = {
   SUPABASE_URL: "https://project.supabase.co",
   SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
+  RATE_LIMIT_MAX: "1000",
 };
 
 type MockAiRun = (model: string, inputs: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -189,83 +190,110 @@ describe("Worker API", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  const shareToken = "a".repeat(43);
+  const shareEnv = { ...authEnv, SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test" };
+  const shareFile = {
+    storage_path: `${userId}/${fileId}/folder with space/R\u00e9sum\u00e9.pdf`,
+    file_name: "report.pdf", mime_type: "application/pdf", expires_at: "2027-01-01T00:00:00Z",
+    max_downloads: 2, download_count: 0,
+  };
+
   it("rejects an invalid public share token before storage access", async () => {
-    const response = await app.request("/api/share/not-a-valid-token", {}, {});
-
+    const response = await app.request("/api/share/not-a-valid-token", {}, shareEnv);
     expect(response.status).toBe(404);
   });
 
-  it("returns preview and download URLs with the Storage API prefix and encoded nested paths", async () => {
-    const filePath = `${userId}/${fileId}/folder with space/Résumé.pdf`;
-    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+  it.each(["application/pdf", "image/png", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "video/mp4"])(
+    "proxies %s previews without consuming downloads or exposing storage credentials", async (mime) => {
+      const calls: string[] = [];
+      stubSupabaseFetch((url, init) => {
+        calls.push(url.pathname);
+        if (url.pathname.endsWith("/get_shared_link_preview")) return Response.json([{ ...shareFile, mime_type: mime }]);
+        if (url.pathname.startsWith("/storage/v1/object/")) {
+          expect(new Headers(init?.headers).get("apikey")).toBe("sb_secret_test");
+          return new Response("file content", { headers: { "Content-Length": "12" } });
+        }
+        throw new Error("Unexpected request");
+      });
+      const meta = await app.request(`/api/share/${shareToken}`, {}, shareEnv);
+      const data = await meta.json() as Record<string, unknown>;
+      expect(data).toMatchObject({ max_downloads: 2, download_count: 0, mime_type: mime });
+      expect(JSON.stringify(data)).not.toContain("sb_secret");
+      expect(data.preview_url).toBe(`http://localhost/api/share/${shareToken}/preview`);
+      const preview = await app.request(`/api/share/${shareToken}/preview`, {}, shareEnv);
+      expect(preview.status).toBe(200);
+      expect(preview.headers.get("Content-Type")).toBe(mime);
+      expect(await preview.text()).toBe("file content");
+      expect(calls.some((path) => path.includes("claim_shared_download"))).toBe(false);
+    },
+  );
+
+  it("claims a download before streaming and rejects repeated or exhausted requests", async () => {
+    let claim = "ok";
     stubSupabaseFetch((url, init) => {
-      if (url.pathname === "/rest/v1/rpc/get_shared_file") {
-        return new Response(JSON.stringify([{
-          storage_path: filePath,
-          file_name: "Résumé final.pdf",
-          mime_type: "application/pdf",
-          expires_at: "2027-01-01T00:00:00.000Z",
-        }]), { status: 200 });
+      if (url.pathname.endsWith("/get_shared_link_preview")) return Response.json([shareFile]);
+      if (url.pathname.startsWith("/storage/v1/object/")) return new Response("file content");
+      if (url.pathname.endsWith("/claim_shared_download")) {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ p_request_id: fileId });
+        return Response.json(claim);
       }
-      expect(url.pathname).toBe(`/storage/v1/object/sign/nimbryxa-files/${encodedPath}`);
-      expect(init?.method).toBe("POST");
-      expect(init?.body).toBe(JSON.stringify({ expiresIn: 300 }));
-      return new Response(JSON.stringify({ signedURL: `/object/sign/nimbryxa-files/${encodedPath}?token=signed%2Ftoken` }), { status: 200 });
+      throw new Error("Unexpected request");
     });
-
-    const response = await app.request(`/api/share/${"a".repeat(43)}`, {}, {
-      ...authEnv,
-      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
-      STORAGE_BUCKET: "nimbryxa-files",
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({
-      name: "Résumé final.pdf",
-      mime_type: "application/pdf",
-      expires_at: "2027-01-01T00:00:00.000Z",
-      preview_url: `https://project.supabase.co/storage/v1/object/sign/nimbryxa-files/${encodedPath}?token=signed%2Ftoken`,
-      download_url: `https://project.supabase.co/storage/v1/object/sign/nimbryxa-files/${encodedPath}?token=signed%2Ftoken&download=R%C3%A9sum%C3%A9+final.pdf`,
-    });
+    const request = () => app.request(`/api/share/${shareToken}/download`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: fileId }),
+    }, shareEnv);
+    const ok = await request();
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("Content-Disposition")).toContain("attachment");
+    expect(await ok.text()).toBe("file content");
+    claim = "duplicate";
+    expect((await request()).status).toBe(409);
+    claim = "limit";
+    expect((await request()).status).toBe(410);
+    claim = "invalid";
+    expect((await request()).status).toBe(404);
   });
 
-  it("does not sign a public share that is expired or revoked", async () => {
-    let storageWasCalled = false;
-    stubSupabaseFetch((url) => {
-      if (url.pathname === "/rest/v1/rpc/get_shared_file") return new Response("[]", { status: 200 });
-      storageWasCalled = true;
-      return new Response("{}", { status: 404 });
+  it.each([1, 2, 5, null])("handles simultaneous download requests with limit %s", async (limit) => {
+    let count = 0;
+    const ids = new Set<string>();
+    stubSupabaseFetch((url, init) => {
+      if (url.pathname.endsWith("/get_shared_link_preview")) return Response.json([{ ...shareFile, max_downloads: limit, download_count: count }]);
+      if (url.pathname.startsWith("/storage/v1/object/")) return new Response("bytes");
+      if (url.pathname.endsWith("/claim_shared_download")) {
+        const { p_request_id: id } = JSON.parse(String(init?.body)) as { p_request_id: string };
+        if (ids.has(id)) return Response.json("duplicate");
+        if (limit !== null && count >= limit) return Response.json("limit");
+        ids.add(id);
+        count++;
+        return Response.json("ok");
+      }
+      throw new Error("Unexpected request");
     });
-
-    const response = await app.request(`/api/share/${"b".repeat(43)}`, {}, {
-      ...authEnv,
-      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
-    });
-
-    expect(response.status).toBe(404);
-    expect(storageWasCalled).toBe(false);
+    const responses = await Promise.all(Array.from({ length: 7 }, () => app.request(
+      `/api/share/${shareToken}/download`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request_id: crypto.randomUUID() }) }, shareEnv,
+    )));
+    expect(responses.filter((response) => response.status === 200)).toHaveLength(limit === null ? 7 : limit);
+    expect(responses.filter((response) => response.status === 410)).toHaveLength(limit === null ? 0 : 7 - limit);
   });
 
-  it("reports a missing shared Storage object as unavailable", async () => {
+  it("rejects expired or revoked links and missing storage without claiming", async () => {
+    let valid = false;
+    let claimed = false;
     stubSupabaseFetch((url) => {
-      if (url.pathname === "/rest/v1/rpc/get_shared_file") {
-        return new Response(JSON.stringify([{
-          storage_path: `${userId}/${fileId}/missing.pdf`,
-          file_name: "missing.pdf",
-          mime_type: "application/pdf",
-          expires_at: "2027-01-01T00:00:00.000Z",
-        }]), { status: 200 });
-      }
-      return new Response(JSON.stringify({ error: "Object not found" }), { status: 404 });
+      if (url.pathname.endsWith("/get_shared_link_preview")) return Response.json(valid ? [shareFile] : []);
+      if (url.pathname.endsWith("/claim_shared_download")) claimed = true;
+      return new Response(null, { status: 404 });
     });
-
-    const response = await app.request(`/api/share/${"c".repeat(43)}`, {}, {
-      ...authEnv,
-      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
-    });
-
+    expect((await app.request(`/api/share/${shareToken}/preview`, {}, shareEnv)).status).toBe(404);
+    valid = true;
+    const response = await app.request(`/api/share/${shareToken}/download`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: fileId }),
+    }, shareEnv);
     expect(response.status).toBe(502);
-    await expect(response.json()).resolves.toEqual({ error: "The shared file could not be opened." });
+    expect(claimed).toBe(false);
   });
 
   it("rejects unsupported upload metadata after validating the Supabase session", async () => {
@@ -457,6 +485,51 @@ describe("Worker API", () => {
     expect(response.status).toBe(200);
     expect(cleanup?.searchParams.get("embedding_model")).toBe("eq.old-model");
     expect(cleanup?.searchParams.get("embedding_version")).toBe(`eq.${oldVersion}`);
+  });
+
+  it("answers a workspace overview using distinct owned files rather than generic search hits", async () => {
+    let prompt = "";
+    const run = vi.fn(async (_model: string, inputs: Record<string, unknown>) => {
+      prompt = JSON.stringify(inputs);
+      return { response: "The lab manual covers experiments [1]. DBMS covers databases [2]." };
+    });
+    stubSupabaseFetch((url) => {
+      if (url.pathname.endsWith("/files")) {
+        expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+        return Response.json([
+          { id: fileId, name: "Lab Manual.docx", indexed_at: "2026-12-01", embedding_model: null, embedding_version: null },
+          { id: userId, name: "DBMS.docx", indexed_at: "2026-12-01", embedding_model: null, embedding_version: null },
+        ]);
+      }
+      if (url.pathname.endsWith("/document_chunks")) {
+        expect(url.searchParams.get("user_id")).toBe(`eq.${userId}`);
+        return Response.json([{ content: url.searchParams.get("file_id") === `eq.${fileId}` ? "Lab experiments" : "Database concepts" }]);
+      }
+      throw new Error("Unexpected search request");
+    });
+    const response = await app.request("/api/chat", { method: "POST",
+      headers: { Authorization: "Bearer valid-session", "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "tell about my files" }) }, { ...authEnv, AI: mockAI(run) });
+    expect(response.status).toBe(200);
+    const result = await response.json() as { sources: unknown[] };
+    expect(result.sources).toHaveLength(2);
+    expect(prompt).toContain("Lab experiments");
+    expect(prompt).toContain("Database concepts");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("merges duplicate source citations for unpaged document chunks", async () => {
+    stubSupabaseFetch((url) => url.pathname.endsWith("/keyword_search_documents")
+      ? Response.json([
+        { file_id: fileId, file_name: "report.docx", page_number: null, content: "Project results", similarity: 1 },
+        { file_id: fileId, file_name: "report.docx", page_number: null, content: "Project details", similarity: 1 },
+      ]) : Response.json([]));
+    const response = await app.request("/api/chat", { method: "POST",
+      headers: { Authorization: "Bearer valid-session", "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "project results" }) }, authEnv);
+    const result = await response.json() as { sources: unknown[]; answer: string };
+    expect(result.sources).toHaveLength(1);
+    expect(result.answer).toContain("Project details");
   });
 
   it("maps Workers AI chat output and retains actual document source references", async () => {

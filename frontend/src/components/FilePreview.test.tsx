@@ -39,6 +39,19 @@ describe("FilePreview", () => {
     expect(signedFileUrl).not.toHaveBeenCalled();
   });
 
+  it("uses the controlled download action for shared previews and respects its limit", async () => {
+    const onDownload = vi.fn();
+    const props = { file: { name: "photo.png", mime_type: "image/png" },
+      sourceUrl: "https://worker.example/api/share/token/preview", onClose: vi.fn(), onDownload };
+    const view = render(<FilePreview {...props} downloadInfo="1 of 2 downloads remaining" />);
+    const button = await screen.findByRole("button", { name: "Download" });
+    fireEvent.click(button);
+    expect(onDownload).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("link", { name: /Download/ })).not.toBeInTheDocument();
+    view.rerender(<FilePreview {...props} downloadDisabled downloadInfo="0 of 2 downloads remaining" />);
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+  });
+
   it("provides a clear download-only fallback for spreadsheet formats", async () => {
     render(<FilePreview
       file={{ name: "budget.xls", mime_type: "application/vnd.ms-excel" }}

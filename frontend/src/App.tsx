@@ -84,6 +84,7 @@ import {
   uploadStorageObject,
   writeActivity,
   getPublicShare,
+  downloadPublicShare,
   type FileRecord,
   type FolderRecord,
   type ShareRecord,
@@ -1018,6 +1019,8 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
   const [dialogBusy, setDialogBusy] = useState(false);
   const [shareResult, setShareResult] = useState<{ id: string; url: string; expires_at: string } | null>(null);
   const [shareExpiryDays, setShareExpiryDays] = useState(7);
+  const [shareLimit, setShareLimit] = useState("unlimited");
+  const [customLimit, setCustomLimit] = useState("3");
   const [previewFile, setPreviewFile] = useState<FileRecord | null>(null);
   const [previewPage, setPreviewPage] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -1431,6 +1434,8 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
     setFormValue(file?.name ?? "");
     setMoveFolderId(file?.folder_id ?? "");
     setShareExpiryDays(7);
+    setShareLimit("unlimited");
+    setCustomLimit("3");
     setShareResult(null);
   }
 
@@ -1496,9 +1501,14 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
 
   async function createShareLink() {
     if (!dialogFile) return;
+    const limit = shareLimit === "unlimited" ? null : Number(shareLimit === "custom" ? customLimit : shareLimit);
+    if (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 1_000_000)) {
+      notify("error", "Enter a whole-number download limit between 1 and 1,000,000.");
+      return;
+    }
     setDialogBusy(true);
     try {
-      const result = await createShare(token, dialogFile.id, shareExpiryDays);
+      const result = await createShare(token, dialogFile.id, shareExpiryDays, limit);
       const url = new URL(`/share/${encodeURIComponent(result.token)}`, window.location.origin).toString();
       setShareResult({ id: result.id, url, expires_at: result.expires_at });
       await writeLog("share", dialogFile.id, { expires_at: result.expires_at });
@@ -2128,13 +2138,15 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               {shares.length ? (
                 <div className="share-list">
                   {shares.map((share) => {
-                    const active = !share.revoked_at && Date.parse(share.expires_at) > Date.now();
+                    const expired = Date.parse(share.expires_at) <= Date.now();
+                    const limited = share.max_downloads !== null && share.download_count >= share.max_downloads;
+                    const active = !share.revoked_at && !expired && !limited;
                     return (
                       <article className="share-row" key={share.id}>
                         <span className="share-row__icon"><Share2 size={18} /></span>
-                        <span className="share-row__name"><strong>{share.files?.name ?? "Unavailable file"}</strong><small>Created {displayDate(share.created_at)} · Expires {displayDate(share.expires_at)}</small></span>
-                        <span className={`status-chip ${active ? "status-chip--ok" : "status-chip--muted"}`}>{active ? "ACTIVE" : share.revoked_at ? "REVOKED" : "EXPIRED"}</span>
-                        {active && <button className="button button--danger-quiet" type="button" onClick={() => void revokeLink(share)}>Revoke</button>}
+                        <span className="share-row__name"><strong>{share.files?.name ?? "Unavailable file"}</strong><small>Created {displayDate(share.created_at)} · Expires {displayDate(share.expires_at)}</small><small>{share.download_count} downloads · {share.max_downloads === null ? "Unlimited" : `Maximum ${share.max_downloads}`}</small></span>
+                        <span className={`status-chip ${active ? "status-chip--ok" : "status-chip--muted"}`}>{active ? "ACTIVE" : share.revoked_at ? "REVOKED" : expired ? "EXPIRED" : "LIMIT REACHED"}</span>
+                        {!share.revoked_at && <button className="button button--danger-quiet" type="button" onClick={() => void revokeLink(share)}>Revoke</button>}
                       </article>
                     );
                   })}
@@ -2268,7 +2280,12 @@ function AccountWorkspace({ session, initialAssistantOpen = false }: {
               ) : (
                 <div className="dialog-actions">
                   <label className="form-field share-expiry"><span>Link expires after</span><select value={shareExpiryDays} onChange={(event) => setShareExpiryDays(Number(event.target.value))}><option value={1}>1 day</option><option value={7}>7 days</option><option value={30}>30 days</option></select></label>
-                  <p className="muted-copy">Anyone with the URL can download the file until its expiry. Revoke access at any time.</p>
+                  <label className="form-field"><span>Maximum downloads</span><select value={shareLimit} onChange={(event) => setShareLimit(event.target.value)}>
+                    <option value="1">1 download</option><option value="2">2 downloads</option><option value="5">5 downloads</option>
+                    <option value="10">10 downloads</option><option value="custom">Custom limit</option><option value="unlimited">Unlimited</option>
+                  </select></label>
+                  {shareLimit === "custom" && <label className="form-field"><span>Custom download limit</span><input type="number" min={1} max={1000000} step={1} value={customLimit} onChange={(event) => setCustomLimit(event.target.value)} /></label>}
+                  <p className="muted-copy">{shareLimit === "unlimited" ? "Unlimited downloads" : `Maximum ${shareLimit === "custom" ? customLimit || "?" : shareLimit} downloads`}. Limits apply to Download; visible previews can still be copied or saved.</p>
                   <button className="button button--primary" type="button" onClick={() => void createShareLink()} disabled={dialogBusy}>
                     {dialogBusy && <LoaderCircle className="spin" size={16} />} Generate link
                   </button>
@@ -2432,6 +2449,35 @@ function SharedDownload({ token }: { token: string }) {
   const [share, setShare] = useState<Awaited<ReturnType<typeof import("./lib/api").getPublicShare>> | null>(null);
   const [error, setError] = useState("");
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [downloadBusy, setDownloadBusy] = useState(false);
+  const downloading = useRef(false);
+  const [downloadError, setDownloadError] = useState("");
+  const sharedFile = useMemo(() => share ? { name: share.name, mime_type: share.mime_type } : null, [share]);
+  const remaining = share && share.max_downloads !== null ? Math.max(0, share.max_downloads - share.download_count) : null;
+  const downloadInfo = share ? `Expires ${displayDate(share.expires_at)} · ${remaining === null ? "Unlimited downloads" : `${remaining} of ${share.max_downloads} downloads remaining`}` : "";
+
+  async function download() {
+    if (!share || downloading.current || remaining === 0) return;
+    downloading.current = true;
+    setDownloadBusy(true);
+    setDownloadError("");
+    try {
+      const blob = await downloadPublicShare(token);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = share.name;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    } catch (reason) {
+      setDownloadError(messageOf(reason, "The download could not be completed."));
+    } finally {
+      // A started attempt may have been counted even if the network failed.
+      await getPublicShare(token).then(setShare).catch(() => undefined);
+      downloading.current = false;
+      setDownloadBusy(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -2448,12 +2494,17 @@ function SharedDownload({ token }: { token: string }) {
         <section className="shared-download__preview" aria-label={`Preview of ${share.name}`}>
           <Suspense fallback={<LoadingMark label="Loading file preview…" />}>
             <FilePreview
-              file={{ name: share.name, mime_type: share.mime_type }}
+              file={sharedFile!}
               sourceUrl={share.preview_url}
-              downloadUrl={share.download_url}
+              onDownload={() => void download()}
+              downloadDisabled={downloadBusy || remaining === 0}
+              downloadInfo={downloadInfo}
               onClose={() => setPreviewOpen(false)}
             />
           </Suspense>
+          {remaining === 0 && <p className="muted-copy" role="status">Download limit reached. Request a new link from the owner.</p>}
+          {downloadError && <p className="inline-notice inline-notice--error" role="alert">{downloadError}</p>}
+          <p className="muted-copy">Download limits apply to the Download action. Visible previews can still be saved or copied.</p>
         </section>
       ) : (
         <section className="shared-download__card">
@@ -2464,7 +2515,10 @@ function SharedDownload({ token }: { token: string }) {
               <p className="shared-download__name">{share.name}</p>
               <p className="muted-copy">Read-only access · Expires {displayDate(share.expires_at)}</p>
               <button className="button button--secondary button--wide" type="button" onClick={() => setPreviewOpen(true)}>Open preview</button>
-              <a className="button button--primary button--wide" href={share.download_url} download={share.name}><Download size={16} /> Download file</a>
+              <p className="muted-copy">{downloadInfo}</p>
+              <button className="button button--primary button--wide" type="button" disabled={downloadBusy || remaining === 0} onClick={() => void download()}><Download size={16} /> Download file</button>
+              {remaining === 0 && <p role="status">Download limit reached. Request a new link from the owner.</p>}
+              {downloadError && <p role="alert">{downloadError}</p>}
             </>
           ) : error ? <p className="inline-notice inline-notice--error" role="alert">{error}</p> : <p className="muted-copy">Validating the share token…</p>}
         </section>
